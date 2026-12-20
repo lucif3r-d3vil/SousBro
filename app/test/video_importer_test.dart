@@ -64,7 +64,7 @@ class FakeBridge implements VideoBridge {
   /// Download name ("video" / "audio") -> the file it produces, or the yt-dlp error it fails with.
   final Map<String, String> files;
   final Map<String, String> downloadErrors;
-  final downloads = <({String name, String format})>[];
+  final downloads = <({String name, String format, String sort})>[];
   bool ready = true;
   final calls = <String>[];
   final cancelled = <String>[];
@@ -96,8 +96,7 @@ class FakeBridge implements VideoBridge {
     required int maxBytes,
   }) async {
     calls.add('download');
-    downloads.add((name: name, format: format));
-    expect(sort, '+size,+br,+res');
+    downloads.add((name: name, format: format, sort: sort));
     if (downloadErrors[name] case final err?) throw VideoBridgeError('ERROR: $err');
     final path = files[name];
     if (path == null) throw const VideoBridgeError('ERROR: download produced no file');
@@ -346,15 +345,15 @@ void main() {
       expect(r, isA<ResultFailed>().having((r) => r.reason, 'reason', FailReason.unreachable));
     });
 
-    test('Instagram reel: smallest video-only stream <=480p + audio-only, inline, MEDIUM at 1 fps', () async {
+    test('Instagram reel: highest video-only stream <=480p + smallest audio-only, inline, MEDIUM at 1 fps', () async {
       final bridge = FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json', {'formats': dashFormats}));
       bridge.files['video'] = await tempFile(tmp, 3000, name: 'video', ext: 'mp4');
       bridge.files['audio'] = await tempFile(tmp, 2000);
       final h = Harness(bridge);
       final r = await h.run(igReel, gemini) as ResultOk;
       expect(bridge.downloads, [
-        (name: 'video', format: 'bv[height<=?480]/bv'),
-        (name: 'audio', format: 'ba'),
+        (name: 'video', format: 'bv', sort: 'res:480,+size,+br'), // highest <=480p, else smallest above
+        (name: 'audio', format: 'ba', sort: '+size,+br,+res'), // smallest
       ]);
       final chat = h.mediaChats.single;
       final parts = chat.media.cast<InlineMedia>();
@@ -401,12 +400,12 @@ void main() {
       expect(h.stages, contains('Gemini is watching the video'));
     });
 
-    test('muxed formats only (TikTok-style): the smallest muxed file <=480p, one part', () async {
+    test('muxed formats only (TikTok-style): the muxed file nearest 480p, one part', () async {
       final bridge = FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json', {'formats': muxedFormats}));
       bridge.files['video'] = await tempFile(tmp, 5000, name: 'video', ext: 'mp4');
       final h = Harness(bridge);
       expect(await h.run(igReel, gemini), isA<ResultOk>());
-      expect(bridge.downloads, [(name: 'video', format: 'b[height<=?480]/b')]);
+      expect(bridge.downloads, [(name: 'video', format: 'b', sort: 'res:480,+size,+br')]);
       final chat = h.mediaChats.single;
       expect(chat.media.single, isA<InlineMedia>().having((m) => m.fps, 'fps', clipFps));
       expect(chat.requests.single[1]['content'], contains('The video is attached, with its sound.'));
@@ -431,7 +430,7 @@ void main() {
       bridge.files['audio'] = await tempFile(tmp, 2000);
       final h = Harness(bridge);
       expect(await h.run(igReel, gemini), isA<ResultOk>());
-      expect(bridge.downloads, [(name: 'audio', format: 'ba/b')]);
+      expect(bridge.downloads, [(name: 'audio', format: 'ba/b', sort: '+size,+br,+res')]);
       final chat = h.mediaChats.single;
       expect(chat.media.single, isA<InlineMedia>().having((m) => (m.mimeType, m.fps), 'part', ('audio/m4a', null)));
       expect(chat.resolution, isNull);

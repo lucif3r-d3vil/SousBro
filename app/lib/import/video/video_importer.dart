@@ -9,9 +9,9 @@
 /// 5. Not Gemini: caption only, with a message that the video needs Gemini.
 /// 6. Gemini + YouTube: Gemini reads the public video by URL (LOW, 0.2 fps). On a bad-request
 ///    failure, falls through to step 7.
-/// 7. Gemini, clips up to [maxClipMinutes]: download the smallest video-only stream at
-///    <= [maxClipHeight]p plus the audio-only stream (two parts, no merging), or the smallest
-///    muxed file when that's all there is. Sent at 1 fps, MEDIUM resolution up to
+/// 7. Gemini, clips up to [maxClipMinutes]: download the highest-resolution video-only stream
+///    at or below [clipResolution]p plus the audio-only stream (two parts, no merging), or the
+///    muxed file chosen the same way when that's all there is. Sent at 1 fps, MEDIUM resolution up to
 ///    [mediumResolutionMaxSeconds], else LOW. Gemini reads on-screen text and speech.
 /// 8. Audio only: longer videos, or when the clip can't be downloaded or is too big for the
 ///    model. A failed download falls back to the caption.
@@ -49,8 +49,10 @@ const maxClipMinutes = 5;
 /// Clips up to this long are read at MEDIUM media resolution, longer ones at LOW.
 const mediumResolutionMaxSeconds = 180;
 
-/// The tallest video stream downloaded for Gemini to watch.
-const maxClipHeight = 480;
+/// The video stream Gemini watches is the highest resolution at or below this (yt-dlp counts
+/// the smaller dimension, so a 480x854 reel is 480p), or the smallest above it if none is.
+/// Small on-screen text needs the pixels; the file stays small.
+const clipResolution = 480;
 const maxClipBytes = 100 * 1024 * 1024;
 const maxAudioBytes = 300 * 1024 * 1024;
 const maxLlmTextChars = 20000;
@@ -136,10 +138,14 @@ Iterable<Map<Object?, Object?>> _formats(Map<String, Object?> info) =>
 
 bool _hasCodec(Object? codec) => codec is String && codec.isNotEmpty && codec != 'none';
 
-/// yt-dlp selectors. With `-S +size,+br`, "best" means the smallest file.
-const _sortSmallest = '+size,+br,+res';
-const videoOnlyFormat = 'bv[height<=?$maxClipHeight]/bv';
-const muxedFormat = 'b[height<=?$maxClipHeight]/b';
+/// yt-dlp selectors and sort orders ("best" means first in the sort order).
+/// Video: largest resolution <= [clipResolution], else the smallest above it; then the smaller file.
+const clipSort = 'res:$clipResolution,+size,+br';
+const videoOnlyFormat = 'bv';
+const muxedFormat = 'b';
+
+/// Audio: the smallest file.
+const audioSort = '+size,+br,+res';
 const audioOnlyFormat = 'ba';
 const audioOrMuxedFormat = 'ba/b';
 
@@ -423,7 +429,7 @@ class _Run {
 
   /// Downloads one file. Returns a [_Download], or the [ImportResult] that ends the import
   /// (blocked), or a String with why it failed.
-  Future<Object> _download(String name, String format, int maxBytes) async {
+  Future<Object> _download(String name, String format, String sort, int maxBytes) async {
     final String path;
     try {
       path = await bridge.download(
@@ -431,7 +437,7 @@ class _Run {
         processId: pid,
         name: name,
         format: format,
-        sort: _sortSmallest,
+        sort: sort,
         maxBytes: maxBytes,
       );
     } on VideoBridgeError catch (e) {
@@ -449,7 +455,7 @@ class _Run {
   Future<ImportResult> clip() async {
     final separate = meta.hasVideoOnly;
     stage('downloading the video');
-    final video = await _download('video', separate ? videoOnlyFormat : muxedFormat, maxClipBytes);
+    final video = await _download('video', separate ? videoOnlyFormat : muxedFormat, clipSort, maxClipBytes);
     if (video is ImportResult) return video;
     if (video is String) {
       trace.add('clip: $video; falling back to the audio');
@@ -458,7 +464,7 @@ class _Run {
     final files = [video as _Download];
     if (separate && meta.hasAudioOnly) {
       stage('downloading the sound');
-      final sound = await _download('audio', audioOnlyFormat, maxAudioBytes);
+      final sound = await _download('audio', audioOnlyFormat, audioSort, maxAudioBytes);
       if (sound is ImportResult) return sound;
       if (sound is _Download) {
         files.add(sound);
@@ -481,7 +487,7 @@ class _Run {
   /// Step 8: the smallest file with sound (audio-only, else muxed).
   Future<ImportResult> audio() async {
     stage('downloading audio');
-    final a = await _download('audio', audioOrMuxedFormat, maxAudioBytes);
+    final a = await _download('audio', audioOrMuxedFormat, audioSort, maxAudioBytes);
     if (a is ImportResult) return a;
     if (a is String) return captionOnly(a);
     final file = a as _Download;
