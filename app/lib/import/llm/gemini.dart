@@ -231,13 +231,13 @@ class GeminiNativeClient implements ChatJsonClient {
 
   @override
   Future<String> chatJson(List<Map<String, String>> messages, {CancelToken? cancelToken}) async {
-    var (status, body) = await _generate(messages, cancelToken);
+    var (status, body, retryAfter) = await _generate(messages, cancelToken);
     if (_resolution == MediaResolution.medium && _rejectsResolution(status, body)) {
       trace.add('generate: the model rejected MEDIA_RESOLUTION_MEDIUM, retrying once with LOW');
       _resolution = MediaResolution.low;
-      (status, body) = await _generate(messages, cancelToken);
+      (status, body, retryAfter) = await _generate(messages, cancelToken);
     }
-    if (status != 200) throwProviderError(status, body, config.model);
+    if (status != 200) throwProviderError(status, body, config.model, retryAfter: retryAfter);
     final Map<Object?, Object?> data;
     try {
       data = jsonDecode(body) as Map<Object?, Object?>;
@@ -265,7 +265,8 @@ class GeminiNativeClient implements ChatJsonClient {
     return stripCodeFences(text);
   }
 
-  Future<(int, String)> _generate(List<Map<String, String>> messages, CancelToken? cancelToken) async {
+  /// One generateContent call (retries are the caller's: see Retrier). Every failure is traced.
+  Future<(int, String, Duration?)> _generate(List<Map<String, String>> messages, CancelToken? cancelToken) async {
     final url = '$geminiNativeBase/models/${_modelId(config.model)}:generateContent';
     final payload = jsonEncode(buildRequest(messages));
     final textChars = messages.where((m) => m['role'] != 'system').fold<int>(0, (n, m) => n + m['content']!.length);
@@ -276,43 +277,37 @@ class GeminiNativeClient implements ChatJsonClient {
       'timeouts send=${timeouts.generateSend.inSeconds}s wait=${timeouts.generateWait.inSeconds}s',
     );
     final clock = Stopwatch()..start();
-    Response<String>? resp;
-    for (var attempt = 1; resp == null; attempt++) {
-      try {
-        resp = await _dio.post<String>(
-          url,
-          data: payload,
-          cancelToken: cancelToken,
-          options: _options(
-            config.apiKey,
-            send: timeouts.generateSend,
-            wait: timeouts.generateWait,
-            headers: {'Content-Type': 'application/json'},
-          ),
-        );
-      } on DioException catch (e) {
-        if (e.type == DioExceptionType.cancel) rethrow;
-        trace.add('generate failed after ${formatElapsed(clock.elapsed)}: ${dioCause(e)}');
-        final error = llmNetworkError(e, what: 'Gemini request');
-        if (!error.dropped || attempt > 1) throw error;
-      } on Object catch (e) {
-        // Anything else (a raw SocketException, ...) is traced too, never lost.
-        trace.add('generate failed after ${formatElapsed(clock.elapsed)}: ${e.runtimeType}: $e');
-        final error = llmUnexpectedError(e, what: 'Gemini request');
-        if (!error.dropped || attempt > 1) throw error;
-      }
-      if (resp == null) {
-        trace.add('generate: the connection dropped, retrying once');
-        clock.reset();
-      }
+    final Response<String> resp;
+    try {
+      resp = await _dio.post<String>(
+        url,
+        data: payload,
+        cancelToken: cancelToken,
+        options: _options(
+          config.apiKey,
+          send: timeouts.generateSend,
+          wait: timeouts.generateWait,
+          headers: {'Content-Type': 'application/json'},
+        ),
+      );
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      trace.add('generate failed after ${formatElapsed(clock.elapsed)}: ${dioCause(e)}');
+      throw llmNetworkError(e, what: 'Gemini request');
+    } on Object catch (e) {
+      // Anything else (a raw SocketException, ...) is traced too, never lost.
+      trace.add('generate failed after ${formatElapsed(clock.elapsed)}: ${e.runtimeType}: $e');
+      throw llmUnexpectedError(e, what: 'Gemini request');
     }
     final status = resp.statusCode ?? 0;
     final body = resp.data ?? '';
+    final retryAfter = parseRetryAfter(resp.headers.value('retry-after'));
     trace.add(
       'generate -> HTTP $status in ${formatElapsed(clock.elapsed)}'
-      '${status == 200 ? '' : ': ${providerMessage(status, body)}'}',
+      '${status == 200 ? '' : ': ${providerMessage(status, body)}'}'
+      '${retryAfter == null ? '' : ' (Retry-After ${retryAfter.inSeconds}s)'}',
     );
-    return (status, body);
+    return (status, body, retryAfter);
   }
 }
 
@@ -339,18 +334,8 @@ class GeminiFiles {
 
   /// Uploads [path] and waits until Gemini has processed it. Failures are [LlmErrorKind.upload]
   /// (key and quota errors stay [LlmErrorKind.http], so the app points at Settings).
-  /// A dropped connection (abort/reset) starts the upload again once, from the beginning.
+  /// One upload, from the start (retries are the caller's: see Retrier).
   Future<GeminiFile> upload(String path, String mimeType, {CancelToken? cancelToken}) async {
-    try {
-      return await _uploadOnce(path, mimeType, cancelToken);
-    } on LlmError catch (e) {
-      if (!e.dropped) rethrow;
-      trace.add('upload: the connection dropped, retrying once from the start');
-      return _uploadOnce(path, mimeType, cancelToken);
-    }
-  }
-
-  Future<GeminiFile> _uploadOnce(String path, String mimeType, CancelToken? cancelToken) async {
     final file = File(path);
     final length = await file.length();
     var phase = 'starting the upload';

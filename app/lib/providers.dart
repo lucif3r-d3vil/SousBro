@@ -10,6 +10,9 @@ import 'data/recipe.dart';
 import 'import/background_import.dart';
 import 'import/import_inbox.dart';
 import 'import/import_service.dart';
+import 'import/llm/ai_chain.dart';
+import 'import/ocr/ocr.dart';
+import 'import/ocr/tessdata.dart';
 import 'import/video/video_bridge.dart';
 import 'import/video/video_engine.dart';
 import 'import/video/video_importer.dart';
@@ -45,12 +48,20 @@ final videoEngineProvider = Provider<VideoEngine>(
   (ref) => VideoEngine(ref.watch(videoBridgeProvider), ref.watch(videoEngineSettingsProvider)),
 );
 
+/// OCR language data (overridden in main() and the import worker; null in tests: no OCR).
+final tessdataStoreProvider = Provider<TessdataStore?>((ref) => null);
+
 /// The video engine (youtubedl-android) exists on Android only.
-final videoImporterProvider = Provider<VideoImporter?>(
-  (ref) => Platform.isAndroid
-      ? VideoImporter(bridge: ref.watch(videoBridgeProvider), engine: ref.watch(videoEngineProvider))
-      : null,
-);
+final videoImporterProvider = Provider<VideoImporter?>((ref) {
+  if (!Platform.isAndroid) return null;
+  final bridge = ref.watch(videoBridgeProvider);
+  final tessdata = ref.watch(tessdataStoreProvider);
+  return VideoImporter(
+    bridge: bridge,
+    engine: ref.watch(videoEngineProvider),
+    ocr: tessdata == null ? null : TesseractOcr(bridge, tessdata),
+  );
+});
 
 /// Runs imports on the device. The AI config (and key) is read fresh for every import.
 final importServiceProvider = Provider<ImportService>(
@@ -58,6 +69,7 @@ final importServiceProvider = Provider<ImportService>(
     web: ref.watch(webImporterProvider),
     video: ref.watch(videoImporterProvider),
     loadAi: () => loadAiConfig(ref.read(aiSettingsStoreProvider), ref.read(apiKeyStoreProvider)),
+    loadChain: () => loadAiChain(ref.read(aiSettingsStoreProvider), ref.read(apiKeyStoreProvider)),
   ),
 );
 

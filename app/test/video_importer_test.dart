@@ -7,10 +7,13 @@ import 'package:mocktail/mocktail.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sousbro/import/import_result.dart';
 import 'package:sousbro/import/import_service.dart';
+import 'package:sousbro/import/llm/ai_chain.dart';
 import 'package:sousbro/import/llm/client.dart';
 import 'package:sousbro/import/llm/gemini.dart';
 import 'package:sousbro/import/llm/prompts.dart';
+import 'package:sousbro/import/llm/retry.dart';
 import 'package:sousbro/import/llm/trace.dart';
+import 'package:sousbro/import/ocr/ocr.dart';
 import 'package:sousbro/import/share_url.dart';
 import 'package:sousbro/import/video/video_bridge.dart';
 import 'package:sousbro/import/video/video_engine.dart';
@@ -22,6 +25,7 @@ import 'package:sousbro/settings/ai_settings.dart';
 import 'helpers/fake_http.dart';
 
 const gemini = AiConfig(baseUrl: 'https://g.example', model: 'gemini-x', apiKey: 'k', provider: AiProvider.gemini);
+const custom = AiConfig(baseUrl: 'https://c.example', model: 'c', apiKey: 'k', provider: AiProvider.custom);
 const openRouter = AiConfig(baseUrl: 'https://or.example', model: 'm', apiKey: 'k', provider: AiProvider.openRouter);
 
 const ytShort = 'https://www.youtube.com/shorts/abcDEF12345';
@@ -103,6 +107,37 @@ class FakeBridge implements VideoBridge {
     return path;
   }
 
+  /// What probeDuration returns (null: unknown), and kept files per "importId/name".
+  double? probed;
+  final retained = <String, String>{};
+  final retainCalls = <String>[];
+  OcrFrames? ocr;
+
+  @override
+  Future<double?> probeDuration(String path) async {
+    calls.add('probe');
+    return probed;
+  }
+
+  @override
+  Future<String> sha256(String path) async => 'sha';
+  @override
+  Future<void> retain(String processId, String importId) async => retainCalls.add(importId);
+  @override
+  Future<String?> findRetained(String importId, String name) async => retained['$importId/$name'];
+  @override
+  Future<void> purgeRetained(Duration maxAge) async {}
+  @override
+  Future<OcrFrames> ocrFrames(
+    String path, {
+    required String processId,
+    required String dataPath,
+    required String languages,
+    required Map<String, String> hashes,
+    int maxFrames = 60,
+    double fps = 1,
+  }) async => ocr ?? const OcrFrames(frames: 0, kept: 0, texts: []);
+
   @override
   Future<void> cancel(String processId) async => cancelled.add(processId);
   @override
@@ -138,10 +173,17 @@ class FakeChat implements ChatJsonClient {
 class MockFiles extends Mock implements GeminiFiles {}
 
 class Harness {
-  Harness(this.bridge, {List<Object>? text, List<Object>? media, MockFiles? files, Dio? dio})
-    : textReplies = text ?? [draftJson],
-      mediaReplies = media ?? [draftJson],
-      files = files ?? MockFiles() {
+  Harness(
+    this.bridge, {
+    List<Object>? text,
+    List<Object>? media,
+    MockFiles? files,
+    Dio? dio,
+    this.ocr,
+    OpenRouterVideoFactory? openRouterVideo,
+  }) : textReplies = text ?? [draftJson],
+       mediaReplies = media ?? [draftJson],
+       files = files ?? MockFiles() {
     importer = VideoImporter(
       bridge: bridge,
       dio: dio,
@@ -150,32 +192,43 @@ class Harness {
         textChats.add(c);
         return c;
       },
-      mediaClient: (_, m, res, trace) {
+      mediaClient: (ai, m, res, trace) {
+        mediaModels.add(ai.model);
         mediaChats.add(FakeChat(mediaReplies.sublist(mediaChats.length), media: m, resolution: res, trace: trace));
         return mediaChats.last;
       },
       files: (_, _) => this.files,
+      openRouterVideo: openRouterVideo,
+      retrier: Retrier(policy: RetryPolicy.once),
+      ocr: ocr,
     );
   }
 
   final FakeBridge bridge;
+  final OcrEngine? ocr;
   final List<Object> textReplies;
   final List<Object> mediaReplies;
   final MockFiles files;
   final textChats = <FakeChat>[];
   final mediaChats = <FakeChat>[];
+  final mediaModels = <String>[];
   final stages = <String>[];
   late final VideoImporter importer;
 
   /// The last run's Details header and AI trace.
   ImportLog log = ImportLog(echo: false);
 
-  Future<ImportResult> run(String url, AiConfig? ai, {CancelToken? cancelToken}) {
-    log = ImportLog(secrets: [?ai?.apiKey], echo: false);
+  Future<ImportResult> run(String url, AiConfig? ai, {CancelToken? cancelToken, AiChain? chain, String? importId}) {
+    log = ImportLog(
+      secrets: [?ai?.apiKey, for (final c in chain?.providers ?? const <AiConfig>[]) c.apiKey],
+      echo: false,
+    );
     return importer.importUrl(
       url,
       detectVideoPlatform(url)!,
       ai: ai,
+      chain: chain,
+      importId: importId,
       cancelToken: cancelToken,
       onStage: stages.add,
       log: log,
@@ -222,7 +275,10 @@ void main() {
 
   group('yt-dlp error classifier (ported)', () {
     for (final (msg, kind) in [
-      ("[Instagram] DSx1abcDEF: This content isn't available to everyone: It can't be seen by certain audiences.", Restriction.audience),
+      (
+        "[Instagram] DSx1abcDEF: This content isn't available to everyone: It can't be seen by certain audiences.",
+        Restriction.audience,
+      ),
       (
         '[Instagram] C0dEreel: Requested content is not available, rate-limit reached or login required. '
             'Use --cookies, --cookies-from-browser, --username and --password',
@@ -325,15 +381,14 @@ void main() {
 
     test('YouTube metadata broken: oEmbed fills title/author/thumbnail, Gemini reads the URL', () async {
       final oembed = FakeAdapter({
-        'https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DabcDEF12345&format=json':
-            html(
-              jsonEncode({
-                'title': 'Dal Tadka',
-                'author_name': 'Test Kitchen Demo',
-                'author_url': 'https://www.youtube.com/@testkitchendemo',
-                'thumbnail_url': 'https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg',
-              }),
-            ),
+        'https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DabcDEF12345&format=json': html(
+          jsonEncode({
+            'title': 'Dal Tadka',
+            'author_name': 'Test Kitchen Demo',
+            'author_url': 'https://www.youtube.com/@testkitchendemo',
+            'thumbnail_url': 'https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg',
+          }),
+        ),
       });
       final h = Harness(
         FakeBridge(infoError: '[youtube] abcDEF12345: Failed to extract any player response; please report this issue'),
@@ -348,12 +403,14 @@ void main() {
 
     test('metadata broken and not Gemini: video unavailable', () async {
       final h = Harness(FakeBridge(infoError: '[youtube] abc: Failed to extract any player response'));
-      final r = await h.run(ytShort, openRouter);
+      final r = await h.run(ytShort, custom);
       expect(r, isA<ResultFailed>().having((r) => r.reason, 'reason', FailReason.videoUnavailable));
     });
 
     test('network error: site unreachable', () async {
-      final h = Harness(FakeBridge(infoError: '[Instagram] C0dEreel: Unable to download webpage: <urlopen error timed out>'));
+      final h = Harness(
+        FakeBridge(infoError: '[Instagram] C0dEreel: Unable to download webpage: <urlopen error timed out>'),
+      );
       final r = await h.run(igReel, gemini);
       expect(r, isA<ResultFailed>().having((r) => r.reason, 'reason', FailReason.unreachable));
     });
@@ -370,10 +427,10 @@ void main() {
       ]);
       final chat = h.mediaChats.single;
       final parts = chat.media.cast<InlineMedia>();
-      expect([for (final p in parts) (p.mimeType, p.bytes.length, p.fps)], [
-        ('video/mp4', 3000, clipFps),
-        ('audio/m4a', 2000, clipFps),
-      ]);
+      expect(
+        [for (final p in parts) (p.mimeType, p.bytes.length, p.fps)],
+        [('video/mp4', 3000, clipFps), ('audio/m4a', 2000, clipFps)],
+      );
       expect(chat.resolution, MediaResolution.medium); // fixture reel is under 3 minutes
       final user = chat.requests.single[1]['content']!;
       expect(user, contains('One-pot dal tonight'));
@@ -502,9 +559,8 @@ void main() {
       final bridge = FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json'));
       bridge.files['video'] = await tempFile(tmp, maxInlineBytes + 1, name: 'video', ext: 'mp4');
       final files = MockFiles();
-      when(
-        () => files.upload(any(), any(), cancelToken: any(named: 'cancelToken')),
-      ).thenAnswer((_) async => (name: 'files/abc', uri: 'u'));
+      when(() => files.upload(any(), any(), cancelToken: any(named: 'cancelToken')))
+          .thenAnswer((_) async => (name: 'files/abc', uri: 'u'));
       when(() => files.delete(any())).thenAnswer((_) async {});
       final h = Harness(bridge, files: files, media: [const LlmError('boom'), const LlmError('boom')]);
       expect(await h.run(igReel, gemini), isA<ResultFailed>());
@@ -526,7 +582,7 @@ void main() {
       expect(r.reason, FailReason.aiUploadFailed);
       expect(r.detail, startsWith('No HTTP status'));
       expect(r.detail, contains('SocketException: reset'));
-      expect(h.log.compose(r.detail), contains('AI calls:\nno AI calls made'), reason: 'never an empty "AI calls:" section');
+      expect(h.log.compose(r.detail), contains('attempt Gemini gemini-x: failed to start (upload)'));
     });
 
     test('no answer from Gemini: "unreachable", not an API-key error', () async {
@@ -622,25 +678,25 @@ void main() {
       expect(h.mediaChats, isEmpty);
     });
 
-    test('non-Gemini provider: caption only, never downloads', () async {
+    test('provider without video: caption only, never downloads', () async {
       final h = Harness(FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json')));
-      expect(await h.run(igReel, openRouter), isA<ResultOk>());
+      expect(await h.run(igReel, custom), isA<ResultOk>());
       expect(h.bridge.downloads, isEmpty);
       expect(h.textChats.single.requests.single[1]['content'], contains('One-pot dal tonight'));
     });
 
-    test('non-Gemini provider, caption has no recipe: says audio needs Gemini', () async {
+    test('provider without video, caption has no recipe: says audio needs Gemini', () async {
       final h = Harness(
         FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json')),
         text: ['{"error": "no_recipe"}'],
       );
-      final r = await h.run(igReel, openRouter);
+      final r = await h.run(igReel, custom);
       expect(r, isA<ResultFailed>().having((r) => r.reason, 'reason', FailReason.videoNeedsGemini));
     });
 
-    test('non-Gemini provider, no caption: needs Gemini without calling the LLM', () async {
+    test('provider without video, no caption: needs Gemini without calling the LLM', () async {
       final h = Harness(FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json', {'description': ''})));
-      final r = await h.run(igReel, openRouter);
+      final r = await h.run(igReel, custom);
       expect(r, isA<ResultFailed>().having((r) => r.reason, 'reason', FailReason.videoNeedsGemini));
       expect(h.textChats, isEmpty);
     });
@@ -705,14 +761,17 @@ void main() {
   });
 
   group('ImportService routing', () {
-    ImportService svc(VideoImporter? video, AiConfig? ai, FakeAdapter web) =>
-        ImportService(web: WebImporter(dio: fakeDio(web)), loadAi: () async => ai, video: video);
+    ImportService svc(VideoImporter? video, AiConfig? ai, FakeAdapter web) => ImportService(
+      web: WebImporter(dio: fakeDio(web)),
+      loadAi: () async => ai,
+      video: video,
+    );
 
     test('caption-only "no recipe": Details keep the header and the caption call (regression)', () async {
       // The reported failure: a provider that can't read video, and the LLM finds no recipe in
       // the caption. Details used to end at the reason, with no "AI calls:" at all.
       final llm = FakeAdapter({
-        'https://or.example/chat/completions': (_) => ResponseBody.fromString(
+        'https://c.example/chat/completions': (_) => ResponseBody.fromString(
           jsonEncode({
             'choices': [
               {
@@ -728,16 +787,19 @@ void main() {
         bridge: bridge,
         textClient: (ai, trace) => LlmClient(ai, dio: fakeDio(llm), trace: trace),
       );
-      final last = await svc(video, openRouter, FakeAdapter()).start(igReel, source: ImportSource.paste).states.last;
+      final last = await svc(video, custom, FakeAdapter()).start(igReel, source: ImportSource.paste).states.last;
       final failed = last as ImportFailed;
       expect(failed.kind, ImportFailure.videoNeedsGemini);
       final d = failed.detail!;
-      expect(d, startsWith('Entry: paste\nProvider: OpenRouter, model m\nVideo reading: no (needs Gemini)\nURL: '));
+      expect(
+        d,
+        startsWith('Entry: paste\nProvider: Custom, model c\nVideo reading: no (needs Gemini or OpenRouter)\nURL: '),
+      );
       expect(d, contains('Caption: '));
-      expect(d, contains('Route: caption only (provider OpenRouter cannot read video)'));
-      expect(d, contains('caption only (provider cannot read video): LLM found no recipe'));
+      expect(d, contains('Route: caption only (no provider here can read video)'));
+      expect(d, contains('caption only (no provider here can read video): LLM found no recipe'));
       expect(d, contains('AI calls:\n'));
-      expect(d, contains('chat POST https://or.example/chat/completions model=m'));
+      expect(d, contains('chat POST https://c.example/chat/completions model=c'));
       expect(d, contains('chat -> HTTP 200'));
       expect(d, isNot(contains("apiKey: 'k'")));
     });
@@ -792,10 +854,9 @@ void main() {
   });
 
   test('AI failures get distinct messages; Details keep status, provider message and trace', () {
-    String msg(FailReason r, {int? status}) =>
-        (stateForResult(ResultFailed(r, 'HTTP 500\nLLM error: boom\nAI calls:\n+0.1s generate', httpStatus: status))
-                as ImportFailed)
-            .message;
+    String msg(FailReason r, {int? status}) => (stateForResult(
+      ResultFailed(r, 'HTTP 500\nLLM error: boom\nAI calls:\n+0.1s generate', httpStatus: status),
+    ) as ImportFailed).message;
     final messages = {
       msg(FailReason.aiError, status: 500),
       msg(FailReason.aiUnreachable),
@@ -810,4 +871,238 @@ void main() {
     final state = stateForResult(const ResultFailed(FailReason.aiUnreachable, 'No HTTP status\nx')) as ImportFailed;
     expect((state.kind, state.detail), (ImportFailure.aiError, 'No HTTP status\nx'));
   });
+
+  group('AI chain: retries, model and provider fallbacks, OCR', () {
+    const orSelected = AiConfig(
+      baseUrl: 'https://openrouter.ai/api/v1',
+      model: 'some/text-model',
+      apiKey: 'or-key',
+      provider: AiProvider.openRouter,
+    );
+    const geminiKeyed = AiConfig(
+      baseUrl: 'https://g.example',
+      model: 'gemini-3.8-flash',
+      apiKey: 'g-key',
+      provider: AiProvider.gemini,
+    );
+    const videoCatalog = 'https://openrouter.ai/api/v1/models?input_modalities=video';
+
+    Route catalog(List<Map<String, Object?>> models) =>
+        (_) => ResponseBody.fromString(jsonEncode({'data': models}), 200);
+    Map<String, Object?> model(String id, {String price = '0.000001'}) => {
+      'id': id,
+      'architecture': {
+        'input_modalities': ['text', 'image', 'video'],
+      },
+      'pricing': {'prompt': price, 'completion': price},
+    };
+
+    Future<FakeBridge> reel(Directory tmp, {Object? duration = 42, bool dash = false}) async {
+      final bridge = FakeBridge(
+        meta: info('ytdlp_instagram_reel_short_caption.json', {
+          'description': '',
+          'duration': duration,
+          if (dash) 'formats': dashFormats else 'formats': muxedFormats,
+        }),
+      );
+      bridge.files['video'] = await tempFile(tmp, 3000, name: 'video', ext: 'mp4');
+      bridge.files['audio'] = await tempFile(tmp, 2000);
+      return bridge;
+    }
+
+    test('Gemini model fallback: 503 on the user model, then gemini-flash-latest answers', () async {
+      final h = Harness(
+        await reel(tmp),
+        media: [const LlmError('model overloaded (HTTP 503): high demand', statusCode: 503), draftJson],
+      );
+      const chain = AiChain(
+        providers: [geminiKeyed],
+        selected: AiProvider.gemini,
+        geminiFallbackModels: ['gemini-flash-latest', 'gemini-flash-lite-latest'],
+      );
+      final r = await h.run(igReel, geminiKeyed, chain: chain);
+      expect(r, isA<ResultOk>());
+      expect(h.mediaModels, ['gemini-3.8-flash', 'gemini-flash-latest']);
+      final t = h.log.trace.toString();
+      expect(t, contains('attempt Gemini gemini-3.8-flash: failed (HTTP 503)'));
+      expect(t, contains('attempt Gemini gemini-flash-latest: answered'));
+      expect(h.stages, contains('trying Gemini gemini-flash-latest'));
+    });
+
+    test('fallback models the key does not have are skipped', () {
+      const chain = AiChain(
+        providers: [geminiKeyed],
+        selected: AiProvider.gemini,
+        geminiFallbackModels: ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-3.8-flash'],
+        geminiAvailable: {'gemini-3.8-flash', 'gemini-flash-lite-latest'},
+      );
+      expect(chain.geminiModels, ['gemini-3.8-flash', 'gemini-flash-lite-latest']);
+    });
+
+    test(
+      'OpenRouter selected + a Gemini key: OpenRouter has only paid video models, so Gemini reads the clip',
+      () async {
+        final h = Harness(
+          await reel(tmp),
+          dio: fakeDio(
+            FakeAdapter({
+              videoCatalog: catalog([model('google/gemini-pro')]),
+            }),
+          ),
+          openRouterVideo: (_, _, {required parts, required note, required extraBody}) =>
+              throw StateError('a paid model must never be used automatically'),
+        );
+        const chain = AiChain(providers: [orSelected, geminiKeyed], selected: AiProvider.openRouter);
+        final r = await h.run(igReel, orSelected, chain: chain);
+        expect(r, isA<ResultOk>());
+        expect(h.mediaModels, ['gemini-3.8-flash']);
+        final t = h.log.trace.toString();
+        expect(t, contains('attempt OpenRouter video: skipped: paid model'));
+        expect(t, contains('attempt Gemini gemini-3.8-flash: answered'));
+        expect(t, isNot(contains('or-key')));
+        expect(t, isNot(contains('g-key')));
+      },
+    );
+
+    test('OpenRouter only: a free video model gets the muxed clip as base64, routed to Vertex', () async {
+      final captured = <({String model, List<Map<String, Object?>> parts, Map<String, Object?> extra, String note})>[];
+      final h = Harness(
+        await reel(tmp),
+        dio: fakeDio(
+          FakeAdapter({
+            videoCatalog: catalog([
+              model('google/gemini-pro'),
+              model('google/gemini-flash:free', price: '0'),
+              model('other/vid:free', price: '0'),
+            ]),
+          }),
+        ),
+        openRouterVideo: (ai, trace, {required parts, required note, required extraBody}) {
+          captured.add((model: ai.model, parts: parts, extra: extraBody, note: note));
+          return FakeChat([draftJson], trace: trace);
+        },
+      );
+      const chain = AiChain(providers: [orSelected], selected: AiProvider.openRouter);
+      final r = await h.run(igReel, orSelected, chain: chain);
+      expect(r, isA<ResultOk>());
+      final c = captured.single;
+      expect(c.model, 'google/gemini-flash:free'); // free, and Google first
+      final url = (c.parts.single['video_url']! as Map)['url']! as String;
+      expect(url, startsWith('data:video/mp4;base64,'));
+      expect(c.parts.single['type'], 'video_url');
+      expect(c.extra, {
+        'provider': {
+          'only': ['google-vertex'],
+          'allow_fallbacks': false,
+        },
+      });
+      expect(c.note, contains('base64'));
+      expect(h.log.trace.toString(), isNot(contains('base64,')), reason: 'never the media bytes');
+    });
+
+    test('paid models allowed in Settings: a paid OpenRouter video model may be used', () async {
+      String? used;
+      final h = Harness(
+        await reel(tmp),
+        dio: fakeDio(
+          FakeAdapter({
+            videoCatalog: catalog([model('google/gemini-pro')]),
+          }),
+        ),
+        openRouterVideo: (ai, trace, {required parts, required note, required extraBody}) {
+          used = ai.model;
+          return FakeChat([draftJson], trace: trace);
+        },
+      );
+      const chain = AiChain(providers: [orSelected], selected: AiProvider.openRouter, allowPaid: true);
+      expect(await h.run(igReel, orSelected, chain: chain), isA<ResultOk>());
+      expect(used, 'google/gemini-pro');
+    });
+
+    test('no AI can read the video: on-device OCR text + caption go to the text model', () async {
+      final ocr = FakeOcr(const OcrText(frames: 42, kept: 5, text: '2 cups rice\n1 tbsp ghee\nSalt to taste'));
+      final bridge = await reel(tmp);
+      final h = Harness(
+        bridge,
+        ocr: ocr,
+        dio: fakeDio(
+          FakeAdapter({
+            videoCatalog: catalog([model('google/gemini-pro')]),
+          }),
+        ),
+      );
+      const chain = AiChain(providers: [orSelected], selected: AiProvider.openRouter);
+      final r = await h.run(igReel, orSelected, chain: chain);
+      expect(r, isA<ResultOk>());
+      expect(ocr.paths, [bridge.files['video']]);
+      final user = h.textChats.single.requests.single[1]['content']!;
+      expect(user, contains('On-screen text of the video, read on the phone with OCR'));
+      expect(user, contains('1 tbsp ghee'));
+      final header = h.log.header.join('\n');
+      expect(header, contains('OCR: 42 frames, 5 kept'));
+      expect(header, contains('Route: OCR text + caption'));
+      expect(h.log.trace.toString(), contains('attempt OpenRouter video: skipped: paid model'));
+    });
+
+    test('OCR data not downloaded: the failure says so (the app offers the download)', () async {
+      final h = Harness(
+        await reel(tmp),
+        ocr: FakeOcr(const OcrSkipped('the on-screen text reader is not downloaded yet (7.4 MB)', dataMissing: true)),
+        dio: fakeDio(FakeAdapter({videoCatalog: catalog([])})),
+      );
+      const chain = AiChain(providers: [orSelected], selected: AiProvider.openRouter);
+      final r = await h.run(igReel, orSelected, chain: chain) as ResultFailed;
+      expect(r.ocrDataMissing, isTrue);
+      expect(
+        h.log.header.join('\n'),
+        contains('OCR: skipped (the on-screen text reader is not downloaded yet (7.4 MB))'),
+      );
+    });
+
+    test('"Video: length unknown": the duration is probed after download, so a short clip gets MEDIUM', () async {
+      final bridge = await reel(tmp, duration: null)
+        ..probed = 37;
+      final h = Harness(bridge);
+      expect(await h.run(igReel, gemini), isA<ResultOk>());
+      expect(bridge.calls, contains('probe'));
+      expect(h.mediaChats.single.resolution, MediaResolution.medium);
+      expect(h.log.header.join('\n'), contains('Video: probed length 37 s'));
+    });
+
+    test('a probed length over 3 minutes gets LOW', () async {
+      final bridge = await reel(tmp, duration: null)
+        ..probed = 200;
+      final h = Harness(bridge);
+      expect(await h.run(igReel, gemini), isA<ResultOk>());
+      expect(h.mediaChats.single.resolution, MediaResolution.low);
+    });
+
+    test('a failed import keeps its clip; a retry with the same id reuses it, no download', () async {
+      final bridge = await reel(tmp);
+      final failing = Harness(bridge, media: [const LlmError('busy (HTTP 503)', statusCode: 503)]);
+      expect(await failing.run(igReel, gemini, importId: 'imp-1'), isA<ResultFailed>());
+      expect(bridge.retainCalls, ['imp-1']);
+
+      final again = await reel(tmp);
+      again.retained['imp-1/video'] = again.files['video']!;
+      again.files.clear(); // a download would fail now
+      final retry = Harness(again);
+      expect(await retry.run(igReel, gemini, importId: 'imp-1'), isA<ResultOk>());
+      expect(again.downloads, isEmpty);
+      expect(retry.log.trace.toString(), contains('video: reusing the file from the earlier try'));
+      expect(again.retainCalls, isEmpty, reason: 'only failed imports keep files');
+    });
+  });
+}
+
+class FakeOcr implements OcrEngine {
+  FakeOcr(this.outcome);
+  final OcrOutcome outcome;
+  final paths = <String>[];
+
+  @override
+  Future<OcrOutcome> read(String videoPath, {required String processId}) async {
+    paths.add(videoPath);
+    return outcome;
+  }
 }

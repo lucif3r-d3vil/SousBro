@@ -13,6 +13,8 @@ import 'data/db/database.dart';
 import 'data/image_store.dart';
 import 'import/background_import.dart';
 import 'import/import_inbox.dart';
+import 'import/ocr/tessdata.dart';
+import 'import/video/video_bridge.dart';
 import 'import/worker/import_worker.dart';
 import 'providers.dart';
 
@@ -49,6 +51,7 @@ Future<void> main() async {
         ...await _overrides(db, images),
         backgroundImportProvider.overrideWithValue(background),
         importInboxProvider.overrideWithValue(inbox),
+        tessdataStoreProvider.overrideWithValue(await TessdataStore.open(sha256: MethodChannelVideoBridge().sha256)),
       ],
       child: const SousBroApp(),
     ),

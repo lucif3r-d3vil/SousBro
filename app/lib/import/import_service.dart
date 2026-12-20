@@ -5,7 +5,9 @@ import 'package:dio/dio.dart';
 import '../data/recipe.dart';
 import '../settings/ai_settings.dart';
 import 'import_result.dart';
+import 'llm/ai_chain.dart';
 import 'llm/client.dart';
+import 'llm/retry.dart';
 import 'llm/trace.dart';
 import 'share_url.dart';
 import 'video/video_importer.dart';
@@ -35,10 +37,13 @@ class ImportSucceeded extends ImportState {
 
 /// Every non-ok ending, with a message meant for people, not logs.
 class ImportFailed extends ImportState {
-  const ImportFailed(this.kind, this.message, {this.detail});
+  const ImportFailed(this.kind, this.message, {this.detail, this.ocrDataMissing = false});
   final ImportFailure kind;
   final String message;
   final String? detail; // technical reason, shown small behind "Details"
+
+  /// OCR was skipped because its language data isn't downloaded (the app offers it).
+  final bool ocrDataMissing;
   @override
   bool get isFinal => true;
 }
@@ -84,10 +89,11 @@ ImportState stateForResult(ImportResult result) => switch (result) {
     'You can open the page in your browser instead.',
     detail: reason,
   ),
-  ResultFailed(:final reason, :final detail, :final httpStatus) => ImportFailed(
+  ResultFailed(:final reason, :final detail, :final httpStatus, :final ocrDataMissing) => ImportFailed(
     _failureKind(reason),
     _failedMessage(reason, httpStatus),
     detail: detail,
+    ocrDataMissing: ocrDataMissing,
   ),
 };
 
@@ -136,8 +142,9 @@ String _failedMessage(FailReason r, int? status) => switch (r) {
   FailReason.videoNeedsGemini =>
     "The caption doesn't hold the recipe, and reading the video's audio needs a Gemini key. "
         'Switch the provider to Gemini in Settings (a free key is enough).',
-  FailReason.videoUnavailable => "Couldn't read this video. It may have been removed, or the video engine "
-      'may need an update (Settings > Update video engine).',
+  FailReason.videoUnavailable =>
+    "Couldn't read this video. It may have been removed, or the video engine "
+        'may need an update (Settings > Update video engine).',
 };
 
 /// Where an import came from: the share sheet (saved right away) or a link pasted in the app
@@ -149,9 +156,14 @@ class ImportService {
   ImportService({
     required this.web,
     required this.loadAi,
+    this.loadChain,
     this.video,
     LlmClient Function(AiConfig config, AiTrace trace)? llmFactory,
-  }) : _llmFactory = llmFactory ?? ((config, trace) => LlmClient(config, trace: trace));
+    Retrier? retrier,
+    Dio? catalogDio,
+  }) : _llmFactory = llmFactory ?? ((config, trace) => LlmClient(config, trace: trace)),
+       _retrier = retrier ?? Retrier(),
+       _catalogDio = catalogDio ?? Dio(BaseOptions(connectTimeout: const Duration(seconds: 10)));
 
   final WebImporter web;
 
@@ -160,12 +172,18 @@ class ImportService {
 
   /// The usable AI config, or null without a key. Read per import, so new keys apply right away.
   final Future<AiConfig?> Function() loadAi;
+
+  /// Every provider with a key, in fallback order (the app). When null, just [loadAi].
+  final Future<AiChain?> Function()? loadChain;
   final LlmClient Function(AiConfig config, AiTrace trace) _llmFactory;
+  final Retrier _retrier;
+  final Dio _catalogDio;
 
   /// Starts an import. The work begins in a microtask, so listeners attached right away see
   /// every state; [ImportRun.current] is [ImportStarting] until then.
-  ImportRun start(String url, {ImportSource source = ImportSource.paste}) {
-    final run = ImportRun._(this, url, source);
+  /// [importId] names the import in the queue: a retry with the same id reuses kept downloads.
+  ImportRun start(String url, {ImportSource source = ImportSource.paste, String? importId}) {
+    final run = ImportRun._(this, url, source, importId);
     scheduleMicrotask(run._run);
     return run;
   }
@@ -173,11 +191,12 @@ class ImportService {
 
 /// One running import. Listen to [states]; [cancel] stops the fetch and any AI call.
 class ImportRun {
-  ImportRun._(this._service, this.url, this.source);
+  ImportRun._(this._service, this.url, this.source, this.importId);
 
   final ImportService _service;
   final String url;
   final ImportSource source;
+  final String? importId;
 
   /// Header and AI trace for Details (replaced once the AI config, and so the key to hide, is known).
   ImportLog log = ImportLog();
@@ -215,25 +234,65 @@ class ImportRun {
         return;
       }
       _stage('starting');
-      final ai = await _service.loadAi(); // read from disk for every import, never cached
+      // Settings and keys are read from disk for every import, never a cached copy.
+      final AiChain? chain;
+      if (_service.loadChain case final load?) {
+        chain = await load();
+      } else {
+        final single = await _service.loadAi();
+        chain = single == null ? null : AiChain.single(single);
+      }
       if (isCancelled) return;
-      log = ImportLog(secrets: [?ai?.apiKey]);
+      final ai = chain?.primary;
+      log = ImportLog(secrets: [for (final c in chain?.providers ?? const <AiConfig>[]) c.apiKey]);
       log.note('Entry: ${source.name}');
-      log.note(ai == null ? 'Provider: none (no API key, or the AI settings are incomplete)' : 'Provider: ${ai.provider.label}, model ${ai.model}');
-      log.note('Video reading: ${ai?.isGemini ?? false ? 'yes (Gemini)' : 'no (needs Gemini)'}');
+      log.note(
+        ai == null
+            ? 'Provider: none (no API key, or the AI settings are incomplete)'
+            : 'Provider: ${ai.provider.label}, model ${ai.model}',
+      );
+      log.note(
+        'Video reading: ${switch (chain) {
+          final c? when c.gemini != null => 'yes (Gemini)',
+          final c? when c.openRouter != null => 'maybe (OpenRouter video models)',
+          _ => 'no (needs Gemini or OpenRouter)',
+        }}',
+      );
       log.note('URL: $clean');
       if (detectVideoPlatform(clean) case final platform?) {
         final video = _service.video;
         final result = video == null
             ? ResultFailed(FailReason.videoUnavailable, 'no video engine on this platform')
-            : await video.importUrl(clean, platform, ai: ai, cancelToken: _cancelToken, onStage: _stage, log: log);
+            : await video.importUrl(
+                clean,
+                platform,
+                ai: ai,
+                chain: chain,
+                importId: importId,
+                cancelToken: _cancelToken,
+                onStage: _stage,
+                log: log,
+              );
         if (!isCancelled) _emit(_withLog(stateForResult(result)));
         return;
       }
       log.note('Route: web page');
       final result = await _service.web.importUrl(
         clean,
-        llm: ai == null ? null : _service._llmFactory(ai, log.trace),
+        llm: chain == null
+            ? null
+            : FallbackChatClient(
+                AiSteps(
+                  chain,
+                  trace: log.trace,
+                  textClient: _service._llmFactory,
+                  catalogDio: _service._catalogDio,
+                  cancelToken: _cancelToken,
+                ).text(),
+                retrier: _service._retrier,
+                trace: log.trace,
+                onStage: _stage,
+              ),
         cancelToken: _cancelToken,
         onStage: _stage,
       );
@@ -249,7 +308,12 @@ class ImportRun {
 
   /// Every failure's Details: the header, the reason, then "AI calls:" (always present).
   ImportState _withLog(ImportState s) => switch (s) {
-    ImportFailed(:final kind, :final message, :final detail) => ImportFailed(kind, message, detail: log.compose(detail)),
+    ImportFailed(:final kind, :final message, :final detail, :final ocrDataMissing) => ImportFailed(
+      kind,
+      message,
+      detail: log.compose(detail),
+      ocrDataMissing: ocrDataMissing,
+    ),
     _ => s,
   };
 }

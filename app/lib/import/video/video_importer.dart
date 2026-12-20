@@ -31,9 +31,13 @@ import '../../data/recipe.dart';
 import '../../settings/ai_settings.dart';
 import '../import_result.dart';
 import '../ingredients.dart';
+import '../llm/ai_chain.dart';
 import '../llm/client.dart';
 import '../llm/extract.dart';
 import '../llm/gemini.dart';
+import '../llm/model_catalog.dart';
+import '../llm/retry.dart';
+import '../ocr/ocr.dart';
 import '../llm/prompts.dart';
 import '../llm/trace.dart';
 import '../share_url.dart';
@@ -170,8 +174,20 @@ typedef MediaClientFactory = ChatJsonClient Function(
   AiTrace trace,
 );
 
+/// Builds the OpenRouter client that sends a video (`video_url` part) with the text.
+typedef OpenRouterVideoFactory = ChatJsonClient Function(
+  AiConfig ai,
+  AiTrace trace, {
+  required List<Map<String, Object?>> parts,
+  required String note,
+  required Map<String, Object?> extraBody,
+});
+
+/// OpenRouter gets the clip as a base64 data URL; above this it is skipped.
+const maxOpenRouterVideoBytes = 20 * 1024 * 1024;
+
 /// What's attached to the request, for the text the model gets.
-enum _Attached { none, clip, clipAndAudio, audio, youtube }
+enum _Attached { none, clip, clipAndAudio, audio, youtube, ocr }
 
 class VideoImporter {
   VideoImporter({
@@ -181,6 +197,9 @@ class VideoImporter {
     ChatJsonClient Function(AiConfig ai, AiTrace trace)? textClient,
     MediaClientFactory? mediaClient,
     GeminiFiles Function(AiConfig ai, AiTrace trace)? files,
+    OpenRouterVideoFactory? openRouterVideo,
+    Retrier? retrier,
+    this.ocr,
   }) : _dio =
            dio ??
            Dio(BaseOptions(connectTimeout: const Duration(seconds: 10), receiveTimeout: const Duration(seconds: 15))),
@@ -189,35 +208,60 @@ class VideoImporter {
            mediaClient ??
            ((ai, media, resolution, trace) =>
                GeminiNativeClient(ai, media: media, requestedResolution: resolution, trace: trace)),
-       _files = files ?? ((ai, trace) => GeminiFiles(ai.apiKey, trace: trace));
+       _files = files ?? ((ai, trace) => GeminiFiles(ai.apiKey, trace: trace)),
+       _openRouterVideo =
+           openRouterVideo ??
+           ((ai, trace, {required parts, required note, required extraBody}) => LlmClient(
+             ai,
+             trace: trace,
+             mediaParts: parts,
+             mediaNote: note,
+             extraBody: extraBody,
+             timeout: const Duration(minutes: 5),
+           )),
+       retrier = retrier ?? Retrier();
 
   final VideoBridge bridge;
   final VideoEngine? engine;
-  final Dio _dio; // oEmbed only
+
+  /// On-device OCR for the no-AI-video fallback (null: skipped).
+  final OcrEngine? ocr;
+  final Retrier retrier;
+  final Dio _dio; // oEmbed and OpenRouter's model list
   final ChatJsonClient Function(AiConfig, AiTrace) _textClient;
   final MediaClientFactory _mediaClient;
   final GeminiFiles Function(AiConfig, AiTrace) _files;
+  final OpenRouterVideoFactory _openRouterVideo;
 
   /// [url] is already clean (cleanShareUrl). Cancelling [cancelToken] stops yt-dlp and AI calls.
+  /// [chain] (default: just [ai]) lists every provider to try. With an [importId], a failed
+  /// import keeps its downloads for an hour, and a retry with the same id reuses them.
   Future<ImportResult> importUrl(
     String url,
     VideoPlatform platform, {
     required AiConfig? ai,
+    AiChain? chain,
+    String? importId,
     CancelToken? cancelToken,
     void Function(String stage)? onStage,
     ImportLog? log,
   }) async {
     final stage = onStage ?? (_) {};
-    final importLog = log ?? ImportLog(secrets: [?ai?.apiKey]);
-    if (ai == null) {
+    final aiChain = chain ?? (ai == null ? null : AiChain.single(ai));
+    final importLog = log ?? ImportLog(secrets: [for (final c in aiChain?.providers ?? const <AiConfig>[]) c.apiKey]);
+    if (aiChain == null) {
       return ResultNeedsAiKey(url, '${platform.label} video: reading a video needs an AI key', video: true);
     }
     final pid = const Uuid().v4();
     cancelToken?.whenCancel.then((_) => bridge.cancel(pid).catchError((_) {}));
+    ImportResult? result;
     try {
-      return await _import(url, platform, ai, pid, cancelToken, stage, importLog);
+      result = await _import(url, platform, aiChain, pid, importId, cancelToken, stage, importLog);
+      return result;
     } finally {
       try {
+        final keep = importId != null && result is ResultFailed && !(cancelToken?.isCancelled ?? false);
+        if (keep) await bridge.retain(pid, importId);
         await bridge.cleanup(pid);
       } on Object {
         // the next engine start clears the video cache too
@@ -228,8 +272,9 @@ class VideoImporter {
   Future<ImportResult> _import(
     String url,
     VideoPlatform platform,
-    AiConfig ai,
+    AiChain chain,
     String pid,
+    String? importId,
     CancelToken? cancelToken,
     void Function(String) stage,
     ImportLog log,
@@ -239,6 +284,7 @@ class VideoImporter {
     await engine?.maybeAutoUpdate(stage);
 
     final youtube = platform == VideoPlatform.youtube ? youtubeWatchUrl(url) : null;
+    final videoAi = chain.gemini != null || chain.openRouter != null;
     stage('reading video info');
     VideoMeta meta;
     var metadataFailed = false;
@@ -248,7 +294,7 @@ class VideoImporter {
       final msg = cleanYtdlpMessage(e.message);
       final kind = classifyYtdlpError(msg);
       if (kind is YtdlpRestricted) return _blocked(url, platform, kind.restriction, msg);
-      if (youtube != null && ai.isGemini && kind is YtdlpOther) {
+      if (youtube != null && videoAi && kind is YtdlpOther) {
         // yt-dlp can't read YouTube right now; Gemini can still watch the public video.
         meta = await _oembed(youtube, cancelToken) ?? const VideoMeta();
         metadataFailed = true;
@@ -259,15 +305,19 @@ class VideoImporter {
       }
     }
 
-    final run = _Run(this, url, platform, ai, pid, meta, cancelToken, stage, log.trace);
-    log.note('Video: ${platform.label}, ${meta.durationSec == null ? 'length unknown' : '${meta.durationSec!.round()} s'}'
-        '${metadataFailed ? ', yt-dlp metadata failed (oEmbed used)' : ''}');
+    final steps = AiSteps(chain, trace: log.trace, textClient: _textClient, catalogDio: _dio, cancelToken: cancelToken);
+    final run = _Run(this, url, platform, chain, steps, pid, importId, meta, cancelToken, stage, log);
+    log.note(
+      'Video: ${platform.label}, ${meta.durationSec == null ? 'length unknown (probed after download)' : '${meta.durationSec!.round()} s'}'
+      '${metadataFailed ? ', yt-dlp metadata failed (oEmbed used)' : ''}',
+    );
     log.note('Caption: ${describeCaption(meta.caption)}');
+    log.note('AI chain: ${chain.describe()}${chain.allowPaid ? ' (paid fallbacks allowed)' : ''}');
 
     if (captionHasIngredients(meta.caption)) {
       log.note('Route: caption (it lists ingredients)');
       stage('reading the recipe from the caption');
-      return run.extract(_textClient(ai, log.trace), _Attached.none);
+      return run.text(_Attached.none);
     }
 
     final duration = meta.durationSec;
@@ -280,29 +330,18 @@ class VideoImporter {
       );
     }
 
-    if (!ai.isGemini) {
-      log.note('Route: caption only (provider ${ai.provider.label} cannot read video)');
-      if (meta.caption.isEmpty) {
-        return const ResultFailed(FailReason.videoNeedsGemini, 'no caption, and this provider cannot read video');
-      }
-      stage('reading the recipe from the caption');
-      final r = await run.extract(_textClient(ai, log.trace), _Attached.none);
-      return r is ResultFailed && r.reason == FailReason.noRecipe
-          ? ResultFailed(FailReason.videoNeedsGemini, 'caption only (provider cannot read video): ${r.detail}')
-          : r;
-    }
-
-    if (youtube != null) {
-      log.note('Route: Gemini watches the YouTube URL');
-      stage('Gemini is watching the video');
-      final r = await run.extract(
-        _mediaClient(ai, [YoutubeMedia(youtube)], MediaResolution.low, run.trace),
-        _Attached.youtube,
-      );
+    if (youtube != null && videoAi) {
+      log.note('Route: the AI watches the YouTube URL');
+      stage(chain.providers.first.isGemini ? 'Gemini is watching the video' : 'the AI is watching the video');
+      final r = await run.youtube(youtube);
       if (r is ResultOk || metadataFailed || !_worthMediaFallback(r)) return r;
       // e.g. unlisted video, or the preview feature refused it: download the video instead.
     }
 
+    if (!videoAi && ocr == null) {
+      log.note('Route: caption only (no provider here can read video)');
+      return run.captionOnly('no provider here can read video');
+    }
     if (duration != null && duration > maxClipMinutes * 60) {
       log.note('Route: audio (over $maxClipMinutes min)');
       return run.audio();
@@ -311,9 +350,10 @@ class VideoImporter {
     return run.clip();
   }
 
-  /// After a media failure, try another way unless the key, quota or connection is the problem.
+  /// After a media failure, try another way unless the key or connection is the problem.
   static bool _worthMediaFallback(ImportResult r) {
     if (r is! ResultFailed || r.reason != FailReason.aiError) return false;
+    // Bad key, or quota/busy after every model's retries: another download won't help.
     return !const {401, 403, 429}.contains(r.httpStatus);
   }
 
@@ -362,7 +402,7 @@ class VideoImporter {
   }
 }
 
-String _llmText(VideoMeta meta, _Attached attached) {
+String _llmText(VideoMeta meta, _Attached attached, {String? ocrText}) {
   const read =
       'Read the recipe from the on-screen text (ingredient cards, lists, overlays), what is said, '
       'and the caption.';
@@ -377,6 +417,9 @@ String _llmText(VideoMeta meta, _Attached attached) {
         'The video is attached as a silent video plus its sound as a separate audio file. $read',
       _Attached.youtube => 'The video is attached. $read',
       _Attached.audio => "The video's audio is attached. Use what is said, plus the caption.",
+      _Attached.ocr =>
+        'On-screen text of the video, read on the phone with OCR (one line each, in order; it may '
+            'have recognition errors, so fix obvious ones):\n$ocrText',
     },
   ].nonNulls;
   final text = parts.join('\n\n');
@@ -386,27 +429,48 @@ String _llmText(VideoMeta meta, _Attached attached) {
 /// One downloaded file and its MIME type.
 typedef _Download = ({String path, String mime, int bytes});
 
-/// The media steps of one import, sharing its trace.
+/// The media steps of one import, sharing its log and AI chain.
 class _Run {
-  _Run(this.importer, this.url, this.platform, this.ai, this.pid, this.meta, this.cancelToken, this.stage, this.trace);
+  _Run(
+    this.importer,
+    this.url,
+    this.platform,
+    this.chain,
+    this.steps,
+    this.pid,
+    this.importId,
+    this.meta,
+    this.cancelToken,
+    this.stage,
+    this.log,
+  );
 
   final VideoImporter importer;
   final String url;
   final VideoPlatform platform;
-  final AiConfig ai;
+  final AiChain chain;
+  final AiSteps steps;
   final String pid;
+  final String? importId;
   final VideoMeta meta;
   final CancelToken? cancelToken;
   final void Function(String) stage;
-  final AiTrace trace;
+  final ImportLog log;
 
+  AiTrace get trace => log.trace;
   VideoBridge get bridge => importer.bridge;
   String get sourceUrl => meta.webpageUrl != null ? cleanShareUrl(meta.webpageUrl!) : url;
 
-  Future<ImportResult> extract(ChatJsonClient llm, _Attached attached) async {
+  /// Gemini files uploaded for this import (deleted at the end of [clip] / [audio]).
+  final _uploaded = <(GeminiFiles, GeminiFile)>[];
+
+  FallbackChatClient _fallback(List<AiCandidate> candidates) =>
+      FallbackChatClient(candidates, retrier: importer.retrier, trace: trace, onStage: stage);
+
+  Future<ImportResult> extract(ChatJsonClient llm, _Attached attached, {String? ocrText}) async {
     final r = await extractRecipe(
       llm,
-      _llmText(meta, attached),
+      _llmText(meta, attached, ocrText: ocrText),
       sourceUrl,
       sourcePlatform: platform.name,
       imageUrl: meta.thumbnail,
@@ -435,39 +499,147 @@ class _Run {
     return [head, scrubUrls(reason)].join('\n');
   }
 
+  /// A text-only step (caption, or caption plus OCR text) with every provider in order.
+  Future<ImportResult> text(_Attached attached, {String? ocrText}) =>
+      extract(_fallback(steps.text()), attached, ocrText: ocrText);
+
+  /// Caption only: the last resort. Without any video-capable provider, a "no recipe" says the
+  /// video needs Gemini.
   Future<ImportResult> captionOnly(String why) async {
-    if (meta.caption.isEmpty) return ResultFailed(FailReason.videoUnavailable, why);
+    if (meta.caption.isEmpty) return ResultFailed(FailReason.videoNeedsGemini, why);
+    trace.add('caption only: $why');
     stage('reading the recipe from the caption');
-    return extract(importer._textClient(ai, trace), _Attached.none);
+    final r = await text(_Attached.none);
+    final videoAi = chain.gemini != null || chain.openRouter != null;
+    return r is ResultFailed && r.reason == FailReason.noRecipe && !videoAi
+        ? ResultFailed(FailReason.videoNeedsGemini, 'caption only (no provider here can read video): ${r.detail}')
+        : r;
   }
 
-  /// Downloads one file. Returns a [_Download], or the [ImportResult] that ends the import
-  /// (blocked), or a String with why it failed.
+  /// Step 6: the AI watches a YouTube link: Gemini by URL, then OpenRouter (AI Studio takes YouTube links).
+  Future<ImportResult> youtube(String watchUrl) async {
+    final candidates = _inChainOrder(
+      gemini: () => _geminiCandidates(() async => [YoutubeMedia(watchUrl)], MediaResolution.low),
+      openRouter: () =>
+          _openRouterCandidate(() async => (url: watchUrl, note: 'video_url YouTube link'), aiStudio: true),
+    );
+    return extract(_fallback(candidates), _Attached.youtube);
+  }
+
+  /// Video candidates in the chain's order: the selected provider first, then Settings > Fallback order.
+  List<AiCandidate> _inChainOrder({
+    required List<AiCandidate> Function() gemini,
+    required AiCandidate Function() openRouter,
+  }) => [
+    for (final c in chain.providers)
+      ...switch (c.provider) {
+        AiProvider.gemini => gemini(),
+        AiProvider.openRouter => [openRouter()],
+        AiProvider.custom => [
+          AiCandidate(label: 'Custom ${c.model}', who: busyName(c.provider), skip: 'cannot read video'),
+        ],
+      },
+  ];
+
+  List<AiCandidate> _geminiCandidates(Future<List<GeminiMedia>> Function() media, MediaResolution? resolution) {
+    final g = chain.gemini;
+    if (g == null) return const [];
+    return [
+      for (final m in chain.geminiModels)
+        AiCandidate(
+          label: 'Gemini $m',
+          who: 'Google',
+          open: () async => (importer._mediaClient(g.withModel(m), await media(), resolution, trace), null),
+        ),
+    ];
+  }
+
+  /// OpenRouter with a video model: the user's own model if OpenRouter is the selected provider and
+  /// it takes video, else a free one (paid only when allowed in Settings).
+  AiCandidate _openRouterCandidate(Future<({String url, String note})?> Function() video, {required bool aiStudio}) {
+    final or = chain.openRouter!;
+    return AiCandidate(
+      label: 'OpenRouter video',
+      who: 'OpenRouter',
+      open: () async {
+        final List<OpenRouterModel> models;
+        try {
+          models = await steps.openRouterModels(videoOnly: true);
+        } on LlmError catch (e) {
+          return (null, 'could not list OpenRouter video models: ${e.message}');
+        }
+        final own = chain.isSelected(or) ? models.where((m) => m.id == or.model && m.takesVideo).firstOrNull : null;
+        final eligible = [
+          for (final m in models)
+            if (m.takesVideo && (m.isFree || chain.allowPaid)) m,
+        ]..sort((a, b) => (a.isGoogle == b.isGoogle) ? 0 : (a.isGoogle ? -1 : 1));
+        final model = own ?? eligible.firstOrNull;
+        if (model == null) {
+          return (null, models.any((m) => m.takesVideo) ? 'paid model' : 'no OpenRouter model takes video');
+        }
+        final v = await video();
+        if (v == null) return (null, 'no single video file with sound for OpenRouter');
+        trace.add('OpenRouter video model: ${model.id}${model.isFree ? ' (free)' : ' (paid)'}');
+        return (
+          importer._openRouterVideo(
+            or.withModel(model.id),
+            trace,
+            parts: [
+              {
+                'type': 'video_url',
+                'video_url': {'url': v.url},
+              },
+            ],
+            note: v.note,
+            // Gemini on OpenRouter: base64 video only on Vertex, YouTube links only on AI Studio.
+            extraBody: model.isGoogle
+                ? {
+                    'provider': {
+                      'only': [aiStudio ? 'google-ai-studio' : 'google-vertex'],
+                      'allow_fallbacks': false,
+                    },
+                  }
+                : const {},
+          ),
+          null,
+        );
+      },
+    );
+  }
+
+  /// Downloads one file (or reuses one kept from an earlier try of this import). Returns a
+  /// [_Download], or the [ImportResult] that ends the import (blocked), or a String with why it failed.
   Future<Object> _download(String name, String format, String sort, int maxBytes) async {
-    final String path;
-    try {
-      path = await bridge.download(
-        url,
-        processId: pid,
-        name: name,
-        format: format,
-        sort: sort,
-        maxBytes: maxBytes,
-      );
-    } on VideoBridgeError catch (e) {
-      final msg = cleanYtdlpMessage(e.message);
-      final kind = classifyYtdlpError(msg);
-      if (kind is YtdlpRestricted) return importer._blocked(url, platform, kind.restriction, msg);
-      return '$name download failed: $msg';
+    String? path;
+    if (importId != null) {
+      try {
+        path = await bridge.findRetained(importId!, name);
+      } on Object {
+        path = null;
+      }
+      if (path != null) trace.add('$name: reusing the file from the earlier try');
+    }
+    if (path == null) {
+      try {
+        path = await bridge.download(url, processId: pid, name: name, format: format, sort: sort, maxBytes: maxBytes);
+      } on VideoBridgeError catch (e) {
+        final msg = cleanYtdlpMessage(e.message);
+        final kind = classifyYtdlpError(msg);
+        if (kind is YtdlpRestricted) return importer._blocked(url, platform, kind.restriction, msg);
+        return '$name download failed: $msg';
+      }
     }
     final mime = mimeForMediaPath(path);
     if (mime == null) return 'unsupported $name file: ${path.split('/').last}';
     return (path: path, mime: mime, bytes: await File(path).length());
   }
 
-  /// Step 7: Gemini watches a small clip (plus its sound) and reads on-screen text and speech.
+  /// Step 7: the AI watches a small clip (plus its sound) and reads on-screen text and speech.
+  /// Then, if no model could: audio (when the clip was too big), and on-device OCR.
   Future<ImportResult> clip() async {
     final separate = meta.hasVideoOnly;
+    final videoAi = chain.gemini != null || chain.openRouter != null;
+    if (!videoAi && importer.ocr == null) return captionOnly('no provider here can read video');
     stage('downloading the video');
     final video = await _download('video', separate ? videoOnlyFormat : muxedFormat, clipSort, maxClipBytes);
     if (video is ImportResult) return video;
@@ -475,8 +647,18 @@ class _Run {
       trace.add('clip: $video; falling back to the audio');
       return audio();
     }
-    final files = [video as _Download];
-    if (separate && meta.hasAudioOnly) {
+    final clipFile = video as _Download;
+    var duration = meta.durationSec;
+    if (duration == null) {
+      duration = await bridge.probeDuration(clipFile.path).catchError((Object _) => null);
+      log.note('Video: probed length ${duration == null ? 'unknown' : '${duration.round()} s'}');
+      if (duration != null && duration > maxClipMinutes * 60) {
+        log.note('Route: audio (over $maxClipMinutes min after probing)');
+        return audio();
+      }
+    }
+    final files = [clipFile];
+    if (separate && meta.hasAudioOnly && chain.gemini != null) {
       stage('downloading the sound');
       final sound = await _download('audio', audioOnlyFormat, audioSort, maxAudioBytes);
       if (sound is ImportResult) return sound;
@@ -486,71 +668,164 @@ class _Run {
         trace.add('clip: $sound; sending the silent video alone');
       }
     }
-    final d = meta.durationSec;
-    final resolution = d != null && d <= mediumResolutionMaxSeconds ? MediaResolution.medium : MediaResolution.low;
+    final resolution = duration != null && duration <= mediumResolutionMaxSeconds
+        ? MediaResolution.medium
+        : MediaResolution.low;
     final attached = files.length == 2 ? _Attached.clipAndAudio : _Attached.clip;
-    final r = await _send(files, resolution, clipFps, attached, 'Gemini is watching the video');
-    if (r is ResultFailed && r.reason == FailReason.aiError && const {400, 413}.contains(r.httpStatus)) {
-      // e.g. too many tokens for this model: the audio is much smaller.
-      trace.add('clip: HTTP ${r.httpStatus} for the video; falling back to the audio');
-      return audio();
+
+    ImportResult? media;
+    try {
+      if (videoAi) {
+        final candidates = _inChainOrder(
+          gemini: () => _geminiCandidates(() => _geminiMedia(files, clipFps), resolution),
+          openRouter: () => _openRouterCandidate(() => _openRouterClip(separate ? null : clipFile), aiStudio: false),
+        );
+        stage(chain.providers.first.isGemini ? 'Gemini is watching the video' : 'the AI is watching the video');
+        media = await extract(_fallback(candidates), attached);
+        if (media is ResultOk) return media;
+        if (media is ResultFailed &&
+            media.reason == FailReason.aiError &&
+            const {400, 413}.contains(media.httpStatus) &&
+            chain.gemini != null) {
+          // e.g. too many tokens for this model: the audio is much smaller.
+          trace.add('clip: HTTP ${media.httpStatus} for the video; trying the audio');
+          final a = await audio(keepCaptionFallback: false);
+          if (a is ResultOk) return a;
+        }
+      } else {
+        trace.add('clip: no provider here can read video; trying on-device OCR');
+      }
+    } finally {
+      await _deleteUploads();
     }
-    return r;
+
+    final o = await _ocr(clipFile);
+    if (o is ResultOk) return o;
+    if (media is ResultFailed) {
+      return o is ResultFailed && o.ocrDataMissing
+          ? ResultFailed(media.reason, media.detail, httpStatus: media.httpStatus, ocrDataMissing: true)
+          : media;
+    }
+    if (o is ResultFailed && o.ocrDataMissing) {
+      final c = await captionOnly('no provider here can read video, and ${o.detail}');
+      return c is ResultFailed ? ResultFailed(c.reason, c.detail, httpStatus: c.httpStatus, ocrDataMissing: true) : c;
+    }
+    if (o != null) return o;
+    return captionOnly('no AI could read the video, and OCR found no text');
   }
 
-  /// Step 8: the smallest file with sound (audio-only, else muxed).
-  Future<ImportResult> audio() async {
+  /// The no-AI-video fallback: OCR the clip on the phone, then caption + on-screen text to any
+  /// text model. Null when OCR found nothing.
+  Future<ImportResult?> _ocr(_Download clip) async {
+    final engine = importer.ocr;
+    if (engine == null) return null;
+    stage('reading on-screen text on the phone');
+    final o = await engine.read(clip.path, processId: pid);
+    switch (o) {
+      case OcrSkipped(:final reason, :final dataMissing):
+        log.note('OCR: skipped ($reason)');
+        return dataMissing
+            ? ResultFailed(FailReason.videoNeedsGemini, 'OCR skipped: $reason', ocrDataMissing: true)
+            : null;
+      case OcrText(:final frames, :final kept, :final text):
+        log.note('OCR: $frames frames, $kept kept after skipping near-duplicates, ${text.length} chars');
+        if (text.trim().isEmpty) return null;
+        stage('reading the recipe from the on-screen text');
+        log.note('Route: OCR text + caption');
+        return this.text(_Attached.ocr, ocrText: text);
+    }
+  }
+
+  /// A single file with sound for OpenRouter (its video formats only), as a base64 data URL.
+  Future<({String url, String note})?> _openRouterClip(_Download? muxed) async {
+    var file = muxed;
+    if (file == null) {
+      stage('downloading the video with sound');
+      final d = await _download('muxed', muxedFormat, clipSort, maxClipBytes);
+      if (d is! _Download) {
+        trace.add('OpenRouter clip: ${d is String ? d : 'not available'}');
+        return null;
+      }
+      file = d;
+    }
+    if (!file.mime.startsWith('video/')) return null;
+    if (file.bytes > maxOpenRouterVideoBytes) {
+      trace.add('OpenRouter clip: ${formatBytes(file.bytes)} is over ${formatBytes(maxOpenRouterVideoBytes)}');
+      return null;
+    }
+    final data = base64Encode(await File(file.path).readAsBytes());
+    return (url: 'data:${file.mime};base64,$data', note: 'video_url ${file.mime} ${formatBytes(file.bytes)} base64');
+  }
+
+  /// Step 8: the smallest file with sound (audio-only, else muxed), for Gemini only.
+  Future<ImportResult> audio({bool keepCaptionFallback = true}) async {
+    if (chain.gemini == null) return captionOnly('reading the audio needs Gemini');
     stage('downloading audio');
     final a = await _download('audio', audioOrMuxedFormat, audioSort, maxAudioBytes);
     if (a is ImportResult) return a;
-    if (a is String) return captionOnly(a);
+    if (a is String) {
+      return keepCaptionFallback ? captionOnly(a) : ResultFailed(FailReason.videoUnavailable, a);
+    }
     final file = a as _Download;
     final isVideo = file.mime.startsWith('video/');
-    return _send(
-      [file],
-      isVideo ? MediaResolution.low : null,
-      isVideo ? youtubeFps : null,
-      isVideo ? _Attached.clip : _Attached.audio,
-      'reading the recipe from the audio',
-    );
-  }
-
-  /// Inline up to [maxInlineBytes] in total, else every part through the Files API (deleted after).
-  Future<ImportResult> _send(
-    List<_Download> files,
-    MediaResolution? resolution,
-    double? fps,
-    _Attached attached,
-    String readingStage,
-  ) async {
-    final total = files.fold<int>(0, (n, f) => n + f.bytes);
-    if (total <= maxInlineBytes) {
-      final media = [for (final f in files) InlineMedia(await File(f.path).readAsBytes(), f.mime, fps: fps)];
-      stage(readingStage);
-      return extract(importer._mediaClient(ai, media, resolution, trace), attached);
-    }
-    stage(attached == _Attached.audio ? 'uploading audio to Gemini' : 'uploading the video to Gemini');
-    final api = importer._files(ai, trace);
-    final uploaded = <GeminiFile>[];
     try {
-      final media = <GeminiMedia>[];
-      for (final f in files) {
-        final u = await api.upload(f.path, f.mime, cancelToken: cancelToken);
-        uploaded.add(u);
-        media.add(FileMedia(u.uri, f.mime, fps: fps, sizeBytes: f.bytes));
-      }
-      stage(readingStage);
-      return await extract(importer._mediaClient(ai, media, resolution, trace), attached);
-    } on LlmError catch (e) {
-      return ResultFailed(
-        failReasonForAi(e.kind),
-        _details('LLM error: ${e.message}', e.statusCode),
-        httpStatus: e.statusCode,
+      return await extract(
+        _fallback(
+          _geminiCandidates(
+            () => _geminiMedia([file], isVideo ? youtubeFps : null),
+            isVideo ? MediaResolution.low : null,
+          ),
+        ),
+        isVideo ? _Attached.clip : _Attached.audio,
       );
     } finally {
-      for (final u in uploaded) {
-        await api.delete(u.name);
-      }
+      await _deleteUploads();
     }
+  }
+
+  /// Inline up to [maxInlineBytes] in total, else every part through the Files API (with
+  /// retries; deleted after the step). Uploaded once and shared by the Gemini fallback models.
+  Future<List<GeminiMedia>>? _geminiMediaFuture;
+  List<_Download>? _geminiMediaFiles;
+
+  Future<List<GeminiMedia>> _geminiMedia(List<_Download> files, double? fps) {
+    if (_geminiMediaFuture != null && identical(_geminiMediaFiles, files)) return _geminiMediaFuture!;
+    _geminiMediaFiles = files;
+    return _geminiMediaFuture = _prepareGeminiMedia(files, fps);
+  }
+
+  Future<List<GeminiMedia>> _prepareGeminiMedia(List<_Download> files, double? fps) async {
+    final total = files.fold<int>(0, (n, f) => n + f.bytes);
+    if (total <= maxInlineBytes) {
+      return [for (final f in files) InlineMedia(await File(f.path).readAsBytes(), f.mime, fps: fps)];
+    }
+    stage(
+      files.length == 1 && files.single.mime.startsWith('audio/')
+          ? 'uploading audio to Gemini'
+          : 'uploading the video to Gemini',
+    );
+    final api = importer._files(chain.gemini!, trace);
+    final media = <GeminiMedia>[];
+    for (final f in files) {
+      final u = await importer.retrier.run(
+        () => api.upload(f.path, f.mime, cancelToken: cancelToken),
+        who: 'Google',
+        trace: trace,
+        cancelToken: cancelToken,
+        onRetry: stage,
+      );
+      _uploaded.add((api, u));
+      media.add(FileMedia(u.uri, f.mime, fps: fps, sizeBytes: f.bytes));
+    }
+    return media;
+  }
+
+  Future<void> _deleteUploads() async {
+    for (final (api, u) in _uploaded) {
+      await api.delete(u.name);
+    }
+    _uploaded.clear();
+    _geminiMediaFuture = null;
+    _geminiMediaFiles = null;
   }
 }

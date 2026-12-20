@@ -97,6 +97,10 @@ flutter {
 // Upgrading: bump this version, build, and run a YouTube + Instagram import on a device.
 val youtubedlAndroidVersion = "0.18.1"
 
+// On-device OCR for the no-AI-video fallback (Apache-2.0). Pinned; from JitPack (see build.gradle.kts).
+val tesseract4androidVersion = "4.9.0"
+
 dependencies {
     implementation("io.github.junkfood02.youtubedl-android:library:$youtubedlAndroidVersion")
+    implementation("cz.adaptech.tesseract4android:tesseract4android:$tesseract4androidVersion")
 }

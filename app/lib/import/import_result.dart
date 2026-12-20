@@ -49,10 +49,13 @@ enum FailReason {
 }
 
 class ResultFailed extends ImportResult {
-  const ResultFailed(this.reason, this.detail, {this.httpStatus});
+  const ResultFailed(this.reason, this.detail, {this.httpStatus, this.ocrDataMissing = false});
   final FailReason reason;
   final String detail; // technical, shown behind "Details"
   final int? httpStatus;
+
+  /// The on-screen text reader (OCR language data) wasn't downloaded, so OCR was skipped.
+  final bool ocrDataMissing;
 }
 
 /// The [FailReason] for an AI call that failed with [kind].
