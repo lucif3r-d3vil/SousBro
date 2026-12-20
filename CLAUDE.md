@@ -21,7 +21,7 @@ It's an open alternative to RecipeBro, with three key differences:
 sousbro/
 ├── app/                      # the Flutter app (Android first, then iOS/desktop)
 │   ├── lib/
-│   │   ├── data/             # Recipe model, drift DB
+│   │   ├── data/             # Recipe model, drift DB (+ drift_schemas/ for migrations), local image store
 │   │   ├── import/           # on-device import pipeline
 │   │   │   ├── import_service.dart   # routes a link, emits ImportState stream
 │   │   │   ├── web.dart              # fetch + schema.org JSON-LD/microdata mapping
@@ -109,21 +109,21 @@ Rules:
 2. Try the cheapest path first: schema.org data (JSON-LD, then microdata) before the LLM, and caption before transcription.
 3. The LLM must return strict JSON matching the draft shape. Validate it, retry once with the validation error, then fail cleanly. Page text goes between injection-safe delimiters, and ingredient lines must be found in the page text (grounding check). The LLM only copies ingredient lines: quantities and units always come from `ingredients.dart`.
 4. Prompts live in `lib/import/llm/prompts.dart`. Change them deliberately and bump `promptVersion`.
-5. Every import ends on an editable review screen in the app. Never auto-save without letting the user fix it. (The review screen is not built yet; see docs/BACKLOG.md.)
+5. Every import ends on an editable review screen in the app. Never auto-save without letting the user fix it. The share sheet is the one exception: it saves right away and offers "Review", which opens the same editor.
 6. Video import uses youtubedl-android. It breaks often, so its version is pinned in one place (`youtubedlAndroidVersion`), yt-dlp self-updates weekly (Settings toggle; `--dart-define=SOUSBRO_FDROID=true` defaults it off), and every path falls back to the caption. Audio goes to Gemini's native API (inline up to 14 MB, Files API above, deleted right after). Other providers get the caption only.
 7. Instagram needs the user's own login (a WebView sign-in, later). Never hardcode credentials or commit cookies.
 
-## Sync (Phase 2, optional)
+## Deleting recipes
 
-- Offline-first: the app writes locally first, keeps a change log, and syncs when online.
-- Use `updated_at` and `deleted_at` tombstones, with last-write-wins per record to start.
-- There is no SousBro server. Sync, when it comes, goes through storage the user already owns (for example a file in their own cloud drive or a WebDAV folder). It must stay optional: the app works fully on its own.
+- SousBro is standalone only: there is no sync. The device DB is the only copy.
+- Delete is a soft delete: it sets `deleted_at` (a tombstone) and the app offers Undo. Deleted recipes are hidden everywhere.
+- On app start, tombstones older than 30 days are purged for good, together with their local image files (`purgeTombstones` in `lib/data/image_store.dart`).
 
 ## Roadmap (current phase first)
 
 - **Phase 0 – On-device import (now):** web importer, ingredient parser and LLM fallback ported to Dart; AI provider settings with your own key; video import (youtubedl-android + Gemini audio). Next: Instagram login WebView, image and text import.
-- **Phase 1 – MVP app:** review/edit screen, recipe view, cookbooks, tags, search, scaler, metric/US toggle, cook mode with timers.
-- **Phase 2 – Plan and sync:** meal planner, merged grocery list (by aisle or recipe), optional sync via user-owned storage, household sharing, widget.
+- **Phase 1 – MVP app:** review/edit screen (done), recipe view, cookbooks, tags, search, scaler, metric/US toggle, cook mode with timers.
+- **Phase 2 – Plan:** meal planner, merged grocery list (by aisle or recipe), household sharing, widget.
 - **Phase 3 – Polish:** iOS and desktop builds, translation on import, nutrition, "Ask AI" recipe edits, Mealie/Tandoor/Paprika import and export, F-Droid release, fully local AI mode.
 
 Don't build features from later phases unless asked.

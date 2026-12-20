@@ -66,8 +66,9 @@ class _ShareSheetState extends State<_ShareSheet> {
 
   void _close() => SystemNavigator.pop();
 
-  Future<void> _openInApp(Recipe saved) async {
-    await launchUrl(Uri.parse('sousbro://open/recipe/${saved.id}'), mode: LaunchMode.externalApplication);
+  /// Opens the saved recipe in the app's editor, for users who want to check the import.
+  Future<void> _reviewInApp(Recipe saved) async {
+    await launchUrl(Uri.parse('sousbro://open/recipe/${saved.id}/edit'), mode: LaunchMode.externalApplication);
     _close();
   }
 
@@ -89,7 +90,7 @@ class _ShareSheetState extends State<_ShareSheet> {
         url: url,
         onClose: _close,
         onOpenSettings: _openSettings,
-        successBuilder: (context, saved) => _Saved(recipe: saved, onOpen: () => _openInApp(saved), onDone: _close),
+        successBuilder: (context, saved) => _Saved(recipe: saved, onReview: () => _reviewInApp(saved), onDone: _close),
       );
     } else {
       content = Column(
@@ -133,9 +134,9 @@ class _ShareSheetState extends State<_ShareSheet> {
 }
 
 class _Saved extends StatelessWidget {
-  const _Saved({required this.recipe, required this.onOpen, required this.onDone});
+  const _Saved({required this.recipe, required this.onReview, required this.onDone});
   final Recipe recipe;
-  final VoidCallback onOpen;
+  final VoidCallback onReview;
   final VoidCallback onDone;
 
   @override
@@ -149,14 +150,14 @@ class _Saved extends StatelessWidget {
           children: [
             const Icon(Icons.check_circle, color: Brand.herb),
             const SizedBox(width: 8),
-            Text('Saved to SousBro', style: theme.textTheme.titleLarge),
+            Text('Saved ✓', style: theme.textTheme.titleLarge),
           ],
         ),
         const SizedBox(height: 8),
         Text(recipe.title, style: theme.textTheme.bodyLarge, maxLines: 2, overflow: TextOverflow.ellipsis),
         if (recipe.needsCheck) ...[
           const SizedBox(height: 4),
-          Text('Read by AI: give it a quick check when you open it.', style: theme.textTheme.bodySmall),
+          Text('Read by AI: tap Review to check the quantities.', style: theme.textTheme.bodySmall),
         ],
         const SizedBox(height: 16),
         Row(
@@ -164,7 +165,7 @@ class _Saved extends StatelessWidget {
           children: [
             TextButton(onPressed: onDone, child: const Text('Done')),
             const SizedBox(width: 8),
-            FilledButton(onPressed: onOpen, child: const Text('Open')),
+            FilledButton(onPressed: onReview, child: const Text('Review')),
           ],
         ),
       ],

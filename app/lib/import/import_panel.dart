@@ -15,8 +15,9 @@ String? extractFirstUrl(String text) {
   return match?.group(0)?.replaceFirst(RegExp(r'[.,;:!?)\]]+$'), '');
 }
 
-/// Runs one import and shows its progress. On success the recipe is saved to the device DB,
-/// then [successBuilder] decides what to show (the share sheet and the app differ).
+/// Runs one import and shows its progress. On success the recipe is saved to the device DB if
+/// [saveOnSuccess] (the share sheet's quick flow), then [successBuilder] decides what to show.
+/// The app passes `saveOnSuccess: false` and opens the review screen, which saves.
 class ImportPanel extends ConsumerStatefulWidget {
   const ImportPanel({
     super.key,
@@ -24,10 +25,12 @@ class ImportPanel extends ConsumerStatefulWidget {
     required this.onClose,
     required this.successBuilder,
     required this.onOpenSettings,
+    this.saveOnSuccess = true,
   });
 
   final String url;
   final VoidCallback onClose;
+  final bool saveOnSuccess;
 
   /// Opens the AI settings (the share sheet hands over to the app for this).
   final VoidCallback onOpenSettings;
@@ -67,6 +70,10 @@ class _ImportPanelState extends ConsumerState<ImportPanel> {
     setState(() => _state = s);
     switch (s) {
       case ImportSucceeded(:final recipe):
+        if (!widget.saveOnSuccess) {
+          setState(() => _saved = recipe);
+          return;
+        }
         try {
           await ref.read(databaseProvider).saveRecipe(recipe);
           if (mounted) setState(() => _saved = recipe);
