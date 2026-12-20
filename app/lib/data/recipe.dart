@@ -1,0 +1,167 @@
+import 'package:uuid/uuid.dart';
+
+/// Dart side of the server Recipe JSON contract (see CLAUDE.md "Core data model").
+/// `extractionMethod` is not part of the Recipe JSON: it comes from the import result.
+class Recipe {
+  const Recipe({
+    required this.id,
+    required this.title,
+    this.description,
+    this.servings,
+    this.prepMin,
+    this.cookMin,
+    this.totalMin,
+    this.ingredientGroups = const [],
+    this.steps = const [],
+    this.tags = const [],
+    this.cuisine,
+    this.mealType,
+    this.diet = const [],
+    this.nutrition,
+    this.imageUrl,
+    this.sourceUrl,
+    this.sourceAuthor,
+    this.sourcePlatform,
+    this.language,
+    this.notes,
+    this.extractionMethod,
+    required this.createdAt,
+    required this.updatedAt,
+    this.deletedAt,
+  });
+
+  final String id;
+  final String title;
+  final String? description;
+  final double? servings;
+  final int? prepMin;
+  final int? cookMin;
+  final int? totalMin;
+  final List<IngredientGroup> ingredientGroups;
+  final List<RecipeStep> steps;
+  final List<String> tags;
+  final String? cuisine;
+  final String? mealType;
+  final List<String> diet;
+  final Nutrition? nutrition;
+  final String? imageUrl;
+  final String? sourceUrl;
+  final String? sourceAuthor;
+  final String? sourcePlatform;
+  final String? language;
+  final String? notes;
+  final String? extractionMethod; // schema | llm | video | null (manual)
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final DateTime? deletedAt;
+
+  /// llm / video imports are best-effort: the app asks the user to check them.
+  bool get needsCheck => extractionMethod == 'llm' || extractionMethod == 'video';
+
+  factory Recipe.fromJson(Map<String, dynamic> j, {String? extractionMethod}) {
+    final now = DateTime.now().toUtc();
+    return Recipe(
+      id: j['id'] as String? ?? const Uuid().v4(),
+      title: j['title'] as String,
+      description: j['description'] as String?,
+      servings: (j['servings'] as num?)?.toDouble(),
+      prepMin: j['prep_min'] as int?,
+      cookMin: j['cook_min'] as int?,
+      totalMin: j['total_min'] as int?,
+      ingredientGroups: [
+        for (final g in j['ingredient_groups'] as List? ?? const [])
+          IngredientGroup.fromJson(g as Map<String, dynamic>),
+      ],
+      steps: [for (final s in j['steps'] as List? ?? const []) RecipeStep.fromJson(s as Map<String, dynamic>)],
+      tags: [for (final t in j['tags'] as List? ?? const []) t as String],
+      cuisine: j['cuisine'] as String?,
+      mealType: j['meal_type'] as String?,
+      diet: [for (final d in j['diet'] as List? ?? const []) d as String],
+      nutrition: j['nutrition'] == null ? null : Nutrition.fromJson(j['nutrition'] as Map<String, dynamic>),
+      imageUrl: j['image_url'] as String?,
+      sourceUrl: j['source_url'] as String?,
+      sourceAuthor: j['source_author'] as String?,
+      sourcePlatform: j['source_platform'] as String?,
+      language: j['language'] as String?,
+      notes: j['notes'] as String?,
+      extractionMethod: extractionMethod,
+      createdAt: _date(j['created_at']) ?? now,
+      updatedAt: _date(j['updated_at']) ?? now,
+      deletedAt: _date(j['deleted_at']),
+    );
+  }
+
+  static DateTime? _date(Object? v) => v is String ? DateTime.tryParse(v)?.toUtc() : null;
+}
+
+class IngredientGroup {
+  const IngredientGroup({this.name, required this.items});
+  final String? name;
+  final List<Ingredient> items;
+
+  factory IngredientGroup.fromJson(Map<String, dynamic> j) => IngredientGroup(
+    name: j['name'] as String?,
+    items: [for (final i in j['items'] as List) Ingredient.fromJson(i as Map<String, dynamic>)],
+  );
+}
+
+class Ingredient {
+  const Ingredient({required this.raw, this.quantity, this.quantityMax, this.unit, required this.item, this.note});
+  final String raw;
+  final double? quantity;
+  final double? quantityMax;
+  final String? unit;
+  final String item;
+  final String? note;
+
+  factory Ingredient.fromJson(Map<String, dynamic> j) => Ingredient(
+    raw: j['raw'] as String,
+    quantity: (j['quantity'] as num?)?.toDouble(),
+    quantityMax: (j['quantity_max'] as num?)?.toDouble(),
+    unit: j['unit'] as String?,
+    item: j['item'] as String? ?? j['raw'] as String,
+    note: j['note'] as String?,
+  );
+}
+
+class RecipeStep {
+  const RecipeStep({required this.text, this.timerSec});
+  final String text;
+  final int? timerSec;
+
+  factory RecipeStep.fromJson(Map<String, dynamic> j) =>
+      RecipeStep(text: j['text'] as String, timerSec: j['timer_sec'] as int?);
+}
+
+class Nutrition {
+  const Nutrition({this.kcal, this.proteinG, this.carbsG, this.fatG});
+  final double? kcal;
+  final double? proteinG;
+  final double? carbsG;
+  final double? fatG;
+
+  factory Nutrition.fromJson(Map<String, dynamic> j) => Nutrition(
+    kcal: (j['kcal'] as num?)?.toDouble(),
+    proteinG: (j['protein_g'] as num?)?.toDouble(),
+    carbsG: (j['carbs_g'] as num?)?.toDouble(),
+    fatG: (j['fat_g'] as num?)?.toDouble(),
+  );
+}
+
+/// What the recipes list needs: no joins.
+class RecipeSummary {
+  const RecipeSummary({
+    required this.id,
+    required this.title,
+    this.imageUrl,
+    this.sourceAuthor,
+    this.sourcePlatform,
+    this.sourceUrl,
+  });
+  final String id;
+  final String title;
+  final String? imageUrl;
+  final String? sourceAuthor;
+  final String? sourcePlatform;
+  final String? sourceUrl;
+}

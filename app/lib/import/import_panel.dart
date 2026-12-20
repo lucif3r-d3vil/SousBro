@@ -1,0 +1,179 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../data/recipe.dart';
+import '../providers.dart';
+import 'import_client.dart';
+
+/// First http(s) URL in shared text ("Check out this reel! https://..."), or null.
+String? extractFirstUrl(String text) {
+  final match = RegExp(r'https?://[^\s<>"]+', caseSensitive: false).firstMatch(text);
+  return match?.group(0)?.replaceFirst(RegExp(r'[.,;:!?)\]]+$'), '');
+}
+
+/// Runs one import and shows its progress. On success the recipe is saved to the device DB,
+/// then [successBuilder] decides what to show (the share sheet and the app differ).
+class ImportPanel extends ConsumerStatefulWidget {
+  const ImportPanel({super.key, required this.url, required this.onClose, required this.successBuilder});
+
+  final String url;
+  final VoidCallback onClose;
+  final Widget Function(BuildContext context, Recipe saved) successBuilder;
+
+  @override
+  ConsumerState<ImportPanel> createState() => _ImportPanelState();
+}
+
+class _ImportPanelState extends ConsumerState<ImportPanel> {
+  ImportRun? _run;
+  StreamSubscription<ImportState>? _sub;
+  ImportState _state = const ImportStarting();
+  Recipe? _saved;
+  String? _saveError;
+
+  @override
+  void initState() {
+    super.initState();
+    _start();
+  }
+
+  void _start() {
+    _sub?.cancel();
+    final run = ref.read(importClientProvider).start(widget.url);
+    _run = run;
+    setState(() {
+      _state = run.current;
+      _saved = null;
+      _saveError = null;
+    });
+    _sub = run.states.listen(_onState);
+  }
+
+  Future<void> _onState(ImportState s) async {
+    if (!mounted) return;
+    setState(() => _state = s);
+    switch (s) {
+      case ImportSucceeded(:final recipe):
+        try {
+          await ref.read(databaseProvider).saveRecipe(recipe);
+          if (mounted) setState(() => _saved = recipe);
+        } on Object catch (e) {
+          if (mounted) setState(() => _saveError = '$e');
+        }
+      case ImportCancelled():
+        widget.onClose();
+      default:
+        break;
+    }
+  }
+
+  @override
+  void dispose() {
+    _run?.cancel();
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final host = Uri.tryParse(widget.url)?.host.replaceFirst('www.', '') ?? widget.url;
+
+    if (_saved case final saved?) return widget.successBuilder(context, saved);
+    if (_saveError != null) {
+      return _Failure(
+        message: "The recipe was imported but couldn't be saved on this device.",
+        detail: _saveError,
+        onClose: widget.onClose,
+        onRetry: _start,
+      );
+    }
+
+    return switch (_state) {
+      ImportFailed(:final kind, :final message, :final detail) => _Failure(
+        message: message,
+        detail: detail,
+        onClose: widget.onClose,
+        onRetry: _retryable(kind) ? _start : null,
+      ),
+      _ => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Importing recipe…', style: theme.textTheme.titleLarge),
+          const SizedBox(height: 4),
+          Text(host, style: theme.textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+          const SizedBox(height: 16),
+          const LinearProgressIndicator(),
+          const SizedBox(height: 8),
+          Text(_stageText(_state), style: theme.textTheme.bodyMedium),
+          const SizedBox(height: 12),
+          Align(
+            alignment: Alignment.centerRight,
+            child: OutlinedButton(onPressed: () => _run?.cancel(), child: const Text('Cancel')),
+          ),
+        ],
+      ),
+    };
+  }
+
+  static bool _retryable(ImportFailure kind) => switch (kind) {
+    ImportFailure.invalidUrl ||
+    ImportFailure.robotsDisallowed ||
+    ImportFailure.tooLarge ||
+    ImportFailure.needsLlmFallback => false,
+    _ => true,
+  };
+
+  static String _stageText(ImportState s) => switch (s) {
+    ImportInProgress(queued: true) => 'Waiting in line…',
+    ImportInProgress(progress: final p?) when p.isNotEmpty => '${p[0].toUpperCase()}${p.substring(1)}…',
+    ImportInProgress() => 'Reading the recipe…',
+    _ => 'Sending link to your server…',
+  };
+}
+
+class _Failure extends StatelessWidget {
+  const _Failure({required this.message, this.detail, required this.onClose, this.onRetry});
+  final String message;
+  final String? detail;
+  final VoidCallback onClose;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.error_outline, color: theme.colorScheme.primary),
+            const SizedBox(width: 8),
+            Text("Couldn't import", style: theme.textTheme.titleLarge),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Text(message, style: theme.textTheme.bodyLarge),
+        if (detail != null && detail!.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(detail!, style: theme.textTheme.bodySmall, maxLines: 3, overflow: TextOverflow.ellipsis),
+        ],
+        const SizedBox(height: 16),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            TextButton(onPressed: onClose, child: const Text('Close')),
+            if (onRetry != null) ...[
+              const SizedBox(width: 8),
+              FilledButton(onPressed: onRetry, child: const Text('Try again')),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+}

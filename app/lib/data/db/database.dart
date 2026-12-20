@@ -1,0 +1,275 @@
+import 'dart:convert';
+
+import 'package:drift/drift.dart';
+import 'package:drift_flutter/drift_flutter.dart';
+
+import '../recipe.dart';
+
+part 'database.g.dart';
+
+// Tables mirror the server Recipe schema. The device DB is the source of truth.
+
+@DataClassName('RecipeRow')
+class Recipes extends Table {
+  TextColumn get id => text()();
+  TextColumn get title => text()();
+  TextColumn get description => text().nullable()();
+  RealColumn get servings => real().nullable()();
+  IntColumn get prepMin => integer().nullable()();
+  IntColumn get cookMin => integer().nullable()();
+  IntColumn get totalMin => integer().nullable()();
+  TextColumn get tags => text().withDefault(const Constant('[]'))(); // JSON list
+  TextColumn get cuisine => text().nullable()();
+  TextColumn get mealType => text().nullable()();
+  TextColumn get diet => text().withDefault(const Constant('[]'))(); // JSON list
+  RealColumn get kcal => real().nullable()();
+  RealColumn get proteinG => real().nullable()();
+  RealColumn get carbsG => real().nullable()();
+  RealColumn get fatG => real().nullable()();
+  TextColumn get imageUrl => text().nullable()();
+  TextColumn get sourceUrl => text().nullable()();
+  TextColumn get sourceAuthor => text().nullable()();
+  TextColumn get sourcePlatform => text().nullable()();
+  TextColumn get language => text().nullable()();
+  TextColumn get notes => text().nullable()();
+  TextColumn get extractionMethod => text().nullable()();
+  DateTimeColumn get createdAt => dateTime()();
+  DateTimeColumn get updatedAt => dateTime()();
+  DateTimeColumn get deletedAt => dateTime().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+@DataClassName('IngredientGroupRow')
+class IngredientGroups extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get recipeId => text().references(Recipes, #id, onDelete: KeyAction.cascade)();
+  IntColumn get position => integer()();
+  TextColumn get name => text().nullable()();
+}
+
+@DataClassName('IngredientRow')
+class Ingredients extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get groupId => integer().references(IngredientGroups, #id, onDelete: KeyAction.cascade)();
+  IntColumn get position => integer()();
+  TextColumn get raw => text()();
+  RealColumn get quantity => real().nullable()();
+  RealColumn get quantityMax => real().nullable()();
+  TextColumn get unit => text().nullable()();
+  TextColumn get item => text()();
+  TextColumn get note => text().nullable()();
+}
+
+@DataClassName('StepRow')
+class Steps extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get recipeId => text().references(Recipes, #id, onDelete: KeyAction.cascade)();
+  IntColumn get position => integer()();
+  TextColumn get body => text().named('text')();
+  IntColumn get timerSec => integer().nullable()();
+}
+
+@DriftDatabase(tables: [Recipes, IngredientGroups, Ingredients, Steps])
+class AppDatabase extends _$AppDatabase {
+  AppDatabase([QueryExecutor? executor]) : super(executor ?? _open());
+
+  /// The share-sheet engine and the main engine run in the same process: sharing one drift
+  /// isolate keeps both UIs' streams in sync. WAL + busy_timeout (set in beforeOpen) cover the
+  /// case where they end up as separate connections.
+  static QueryExecutor _open() =>
+      driftDatabase(name: 'sousbro', native: const DriftNativeOptions(shareAcrossIsolates: true));
+
+  @override
+  int get schemaVersion => 1;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+    onCreate: (m) async {
+      await m.createAll();
+      await customStatement(
+        "CREATE VIRTUAL TABLE recipe_search USING fts5("
+        "recipe_id UNINDEXED, title, ingredients, tokenize = 'unicode61 remove_diacritics 2')",
+      );
+    },
+    beforeOpen: (details) async {
+      await customStatement('PRAGMA busy_timeout = 5000');
+      await customStatement('PRAGMA journal_mode = WAL');
+      await customStatement('PRAGMA foreign_keys = ON');
+    },
+  );
+
+  /// Insert or replace a recipe with its groups, ingredients and steps, and refresh its search
+  /// row, in one short transaction.
+  Future<void> saveRecipe(Recipe r) => transaction(() async {
+    await into(recipes).insertOnConflictUpdate(
+      RecipesCompanion.insert(
+        id: r.id,
+        title: r.title,
+        description: Value(r.description),
+        servings: Value(r.servings),
+        prepMin: Value(r.prepMin),
+        cookMin: Value(r.cookMin),
+        totalMin: Value(r.totalMin),
+        tags: Value(jsonEncode(r.tags)),
+        cuisine: Value(r.cuisine),
+        mealType: Value(r.mealType),
+        diet: Value(jsonEncode(r.diet)),
+        kcal: Value(r.nutrition?.kcal),
+        proteinG: Value(r.nutrition?.proteinG),
+        carbsG: Value(r.nutrition?.carbsG),
+        fatG: Value(r.nutrition?.fatG),
+        imageUrl: Value(r.imageUrl),
+        sourceUrl: Value(r.sourceUrl),
+        sourceAuthor: Value(r.sourceAuthor),
+        sourcePlatform: Value(r.sourcePlatform),
+        language: Value(r.language),
+        notes: Value(r.notes),
+        extractionMethod: Value(r.extractionMethod),
+        createdAt: r.createdAt,
+        updatedAt: r.updatedAt,
+        deletedAt: Value(r.deletedAt),
+      ),
+    );
+    // Children are replaced wholesale (ingredients go with their groups via cascade).
+    await (delete(ingredientGroups)..where((g) => g.recipeId.equals(r.id))).go();
+    await (delete(steps)..where((s) => s.recipeId.equals(r.id))).go();
+    for (final (gi, g) in r.ingredientGroups.indexed) {
+      final groupId = await into(ingredientGroups)
+          .insert(IngredientGroupsCompanion.insert(recipeId: r.id, position: gi, name: Value(g.name)));
+      await batch(
+        (b) => b.insertAll(ingredients, [
+          for (final (ii, i) in g.items.indexed)
+            IngredientsCompanion.insert(
+              groupId: groupId,
+              position: ii,
+              raw: i.raw,
+              quantity: Value(i.quantity),
+              quantityMax: Value(i.quantityMax),
+              unit: Value(i.unit),
+              item: i.item,
+              note: Value(i.note),
+            ),
+        ]),
+      );
+    }
+    await batch(
+      (b) => b.insertAll(steps, [
+        for (final (si, s) in r.steps.indexed)
+          StepsCompanion.insert(recipeId: r.id, position: si, body: s.text, timerSec: Value(s.timerSec)),
+      ]),
+    );
+    final ingredientText = [for (final g in r.ingredientGroups) ...g.items.map((i) => i.item)].join('\n');
+    await customStatement('DELETE FROM recipe_search WHERE recipe_id = ?', [r.id]);
+    await customStatement('INSERT INTO recipe_search (recipe_id, title, ingredients) VALUES (?, ?, ?)', [
+      r.id,
+      r.title,
+      ingredientText,
+    ]);
+  });
+
+  /// Live list of recipes, newest first. A non-empty [query] searches titles and ingredients.
+  Stream<List<RecipeSummary>> watchRecipes({String query = ''}) {
+    final match = ftsQuery(query);
+    const cols = 'r.id, r.title, r.image_url, r.source_author, r.source_platform, r.source_url';
+    final sql = match == null
+        ? 'SELECT $cols FROM recipes r WHERE r.deleted_at IS NULL ORDER BY r.created_at DESC'
+        : 'SELECT $cols FROM recipe_search s JOIN recipes r ON r.id = s.recipe_id '
+              'WHERE recipe_search MATCH ? AND r.deleted_at IS NULL ORDER BY s.rank';
+    return customSelect(
+      sql,
+      variables: [if (match != null) Variable.withString(match)],
+      readsFrom: {recipes},
+    ).watch().map(
+      (rows) => [
+        for (final row in rows)
+          RecipeSummary(
+            id: row.read<String>('id'),
+            title: row.read<String>('title'),
+            imageUrl: row.readNullable<String>('image_url'),
+            sourceAuthor: row.readNullable<String>('source_author'),
+            sourcePlatform: row.readNullable<String>('source_platform'),
+            sourceUrl: row.readNullable<String>('source_url'),
+          ),
+      ],
+    );
+  }
+
+  /// Turns user input into a safe FTS5 prefix query: `chick pea` -> `"chick"* "pea"*`.
+  static String? ftsQuery(String input) {
+    final terms = input
+        .split(RegExp(r'\s+'))
+        .map((t) => t.replaceAll('"', ''))
+        .where((t) => t.isNotEmpty)
+        .map((t) => '"$t"*');
+    return terms.isEmpty ? null : terms.join(' ');
+  }
+
+  Future<Recipe?> getRecipe(String id) async {
+    final row = await (select(recipes)..where((r) => r.id.equals(id))).getSingleOrNull();
+    if (row == null) return null;
+    final groupRows =
+        await (select(ingredientGroups)
+              ..where((g) => g.recipeId.equals(id))
+              ..orderBy([(g) => OrderingTerm(expression: g.position)]))
+            .get();
+    final itemRows = groupRows.isEmpty
+        ? <IngredientRow>[]
+        : await (select(ingredients)
+                ..where((i) => i.groupId.isIn(groupRows.map((g) => g.id)))
+                ..orderBy([(i) => OrderingTerm(expression: i.position)]))
+              .get();
+    final stepRows =
+        await (select(steps)
+              ..where((s) => s.recipeId.equals(id))
+              ..orderBy([(s) => OrderingTerm(expression: s.position)]))
+            .get();
+
+    final hasNutrition = [row.kcal, row.proteinG, row.carbsG, row.fatG].any((v) => v != null);
+    return Recipe(
+      id: row.id,
+      title: row.title,
+      description: row.description,
+      servings: row.servings,
+      prepMin: row.prepMin,
+      cookMin: row.cookMin,
+      totalMin: row.totalMin,
+      ingredientGroups: [
+        for (final g in groupRows)
+          IngredientGroup(
+            name: g.name,
+            items: [
+              for (final i in itemRows.where((i) => i.groupId == g.id))
+                Ingredient(
+                  raw: i.raw,
+                  quantity: i.quantity,
+                  quantityMax: i.quantityMax,
+                  unit: i.unit,
+                  item: i.item,
+                  note: i.note,
+                ),
+            ],
+          ),
+      ],
+      steps: [for (final s in stepRows) RecipeStep(text: s.body, timerSec: s.timerSec)],
+      tags: (jsonDecode(row.tags) as List).cast<String>(),
+      cuisine: row.cuisine,
+      mealType: row.mealType,
+      diet: (jsonDecode(row.diet) as List).cast<String>(),
+      nutrition: hasNutrition
+          ? Nutrition(kcal: row.kcal, proteinG: row.proteinG, carbsG: row.carbsG, fatG: row.fatG)
+          : null,
+      imageUrl: row.imageUrl,
+      sourceUrl: row.sourceUrl,
+      sourceAuthor: row.sourceAuthor,
+      sourcePlatform: row.sourcePlatform,
+      language: row.language,
+      notes: row.notes,
+      extractionMethod: row.extractionMethod,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      deletedAt: row.deletedAt,
+    );
+  }
+}
