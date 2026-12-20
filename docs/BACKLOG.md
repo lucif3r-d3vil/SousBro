@@ -9,7 +9,6 @@ Not scheduled yet. Move an item into a phase (CLAUDE.md "Roadmap") when it's pic
 - **Instagram login:** a WebView sign-in with the user's own account, so login-walled reels and
   posts can be read. Until then they end as `blocked` with "Instagram login is coming soon".
 - **Image and text import:** share a photo or pasted text of a recipe (Phase 0).
-- **Release builds:** a signing config, versioned APKs on GitHub Releases.
 - **F-Droid:** build recipe with `--dart-define=SOUSBRO_FDROID=true` (yt-dlp auto-update off by
   default; F-Droid will likely flag NonFreeNet for the GitHub update check, as it does for Seal).
 

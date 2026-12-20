@@ -17,8 +17,9 @@
 SousBro is a free, open-source recipe saver for Android. Share a link from a food blog, YouTube or
 Instagram, and SousBro turns it into a clean, structured recipe that lives on your phone.
 
-> **Status: early development.** Importing works today. Editing, scaling, cook mode and meal
-> planning are on the [roadmap](#roadmap). There's no release build yet.
+> **Status: early preview.** Importing works today: get
+> [SousBro 0.1.0](https://github.com/lucif3r-d3vil/SousBro/releases/tag/v0.1.0). Editing, scaling,
+> cook mode and meal planning are on the [roadmap](#roadmap).
 
 ## Why SousBro
 
@@ -66,9 +67,10 @@ right after. Other AI providers get the caption only.
 
 ## Getting started
 
-1. **Install the app.** Release APKs are coming soon to
-   [Releases](https://github.com/lucif3r-d3vil/SousBro/releases). Until then,
-   [build it from source](#build-from-source).
+1. **Install the app.** Download the latest APK from
+   [Releases](https://github.com/lucif3r-d3vil/SousBro/releases/tag/v0.1.0) (currently 0.1.0, an early
+   preview). Most phones need `app-arm64-v8a-release.apk`. The release notes list the signing
+   certificate's SHA-256 so you can verify it. Or [build it from source](#build-from-source).
 2. **Get a free Gemini API key** at [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
    You only need it for pages without recipe data and for videos.
 3. **Paste the key** in SousBro under **Settings → AI provider** and tap **Test**.
@@ -118,13 +120,13 @@ no SousBro servers.
 - Meal planner and a merged grocery list
 - Instagram login, for reels that need you to be signed in
 - Image and text import
-- Release builds on GitHub, then F-Droid
+- F-Droid
 
 See [docs/BACKLOG.md](docs/BACKLOG.md) for details.
 
 ## Screenshots
 
-Coming with the first release. See [docs/screenshots/](docs/screenshots/).
+Coming soon. See [docs/screenshots/](docs/screenshots/).
 
 ## Contributing
 
