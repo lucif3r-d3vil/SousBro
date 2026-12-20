@@ -12,7 +12,7 @@ It's an open alternative to RecipeBro, with three key differences:
 - **Standalone Flutter app.** There is no server and no server mode. Don't add one, and don't add code paths that assume one.
 - **Everything happens on the device:** fetching pages, parsing schema.org data, ingredient parsing, AI extraction and storage.
 - **Bring your own key.** The user picks an OpenAI-compatible provider (Gemini, OpenRouter or a custom base URL) and enters their own API key. The key lives in `flutter_secure_storage` only, never in `shared_preferences`, logs, error details or exports.
-- **Network:** HTTPS only, and only to the chosen AI provider and to the recipe sites the user shares. No cleartext, no analytics, no other hosts.
+- **Network:** HTTPS only, and only to the chosen AI provider and to the recipe sites the user shares (for YouTube that includes its oEmbed endpoint). One exception: yt-dlp updates for the video engine go to `api.github.com` and `github.com`, and nothing else may use those hosts. No cleartext, no analytics, no other hosts.
 - **Works without a key:** pages with schema.org recipe data import with no AI at all. Steps that need AI (LLM fallback, video) tell the user to add a free key in Settings.
 
 ## Repo layout
@@ -28,7 +28,8 @@ sousbro/
 │   │   │   ├── main_text.dart        # readable-text extraction for the LLM
 │   │   │   ├── ingredients.dart      # deterministic ingredient parser
 │   │   │   ├── share_url.dart        # clean share links, detect video links
-│   │   │   └── llm/                  # OpenAI-compatible client, prompts, extraction
+│   │   │   ├── video/                # VideoBridge (yt-dlp channel), video importer, engine updates
+│   │   │   └── llm/                  # OpenAI-compatible client, Gemini native client, prompts, extraction
 │   │   ├── settings/         # AI provider settings + secure key store
 │   │   ├── share/            # share-sheet entry point
 │   │   ├── theme/            # brand tokens
@@ -52,7 +53,7 @@ sousbro/
 - Share intent: receive_sharing_intent (URLs, text, images)
 - Screen wake for cook mode: wakelock_plus
 - Home-screen widget: home_widget
-- Video (next slice): youtubedl-android for media, Gemini for audio understanding
+- Video: youtubedl-android (`io.github.junkfood02.youtubedl-android:library`, pinned in `android/app/build.gradle.kts`) behind a Kotlin platform channel (`VideoBridge.kt`); Gemini's native API reads the audio or a public YouTube URL
 - Lint: `flutter analyze` (flutter_lints). Tests: `flutter test` with mocktail and mocked dio.
 
 ## Branding (use these assets, never redraw)
@@ -110,7 +111,7 @@ Rules:
 3. The LLM must return strict JSON matching the draft shape. Validate it, retry once with the validation error, then fail cleanly. Page text goes between injection-safe delimiters, and ingredient lines must be found in the page text (grounding check). The LLM only copies ingredient lines: quantities and units always come from `ingredients.dart`.
 4. Prompts live in `lib/import/llm/prompts.dart`. Change them deliberately and bump `promptVersion`.
 5. Every import ends on an editable review screen in the app. Never auto-save without letting the user fix it. (The review screen is not built yet; see docs/BACKLOG.md.)
-6. Video import (next slice) uses youtubedl-android. It breaks often, so pin its version in one place, make it easy to upgrade, and always fall back to caption-only or manual paste.
+6. Video import uses youtubedl-android. It breaks often, so its version is pinned in one place (`youtubedlAndroidVersion`), yt-dlp self-updates weekly (Settings toggle; `--dart-define=SOUSBRO_FDROID=true` defaults it off), and every path falls back to the caption. Audio goes to Gemini's native API (inline up to 14 MB, Files API above, deleted right after). Other providers get the caption only.
 7. Instagram needs the user's own login (a WebView sign-in, later). Never hardcode credentials or commit cookies.
 
 ## Sync (Phase 2, optional)
@@ -121,7 +122,7 @@ Rules:
 
 ## Roadmap (current phase first)
 
-- **Phase 0 – On-device import (now):** web importer, ingredient parser and LLM fallback ported to Dart; AI provider settings with your own key. Next: video import (youtubedl-android + Gemini audio), Instagram login WebView, image and text import.
+- **Phase 0 – On-device import (now):** web importer, ingredient parser and LLM fallback ported to Dart; AI provider settings with your own key; video import (youtubedl-android + Gemini audio). Next: Instagram login WebView, image and text import.
 - **Phase 1 – MVP app:** review/edit screen, recipe view, cookbooks, tags, search, scaler, metric/US toggle, cook mode with timers.
 - **Phase 2 – Plan and sync:** meal planner, merged grocery list (by aisle or recipe), optional sync via user-owned storage, household sharing, widget.
 - **Phase 3 – Polish:** iOS and desktop builds, translation on import, nutrition, "Ask AI" recipe edits, Mealie/Tandoor/Paprika import and export, F-Droid release, fully local AI mode.

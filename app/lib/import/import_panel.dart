@@ -108,7 +108,7 @@ class _ImportPanelState extends ConsumerState<ImportPanel> {
         detail: detail,
         onClose: widget.onClose,
         onRetry: _retryable(kind) ? _start : null,
-        needsAiKey: kind == ImportFailure.needsAiKey,
+        needsAiKey: kind == ImportFailure.needsAiKey || kind == ImportFailure.videoNeedsGemini,
         onOpenSettings: widget.onOpenSettings,
       ),
       _ => Column(
@@ -137,7 +137,7 @@ class _ImportPanelState extends ConsumerState<ImportPanel> {
     ImportFailure.notHtml ||
     ImportFailure.tooLarge ||
     ImportFailure.noRecipe ||
-    ImportFailure.videoNotYet => false,
+    ImportFailure.videoTooLong => false,
     _ => true, // includes needsAiKey: try again after adding a key
   };
 
