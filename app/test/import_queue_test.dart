@@ -251,9 +251,9 @@ void main() {
     final idle = host.nextIdle;
     q.enqueue(const ImportJob(id: 'a', url: recipeUrl, source: ImportSource.paste));
     q.enqueue(const ImportJob(id: 'b', url: recipeUrl, source: ImportSource.paste));
-    for (var i = 0; i < 200 && (await inbox.get('a'))?.status != ImportStatus.running; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
+    // Both enqueues queued their writes in order (a queued, a running, b queued): wait for exactly
+    // those, instead of polling until "a running" shows up (b's write could still be pending).
+    await q.pendingWrites;
     expect((await inbox.get('a'))!.status, ImportStatus.running);
     final b = (await inbox.get('b'))!;
     expect((b.status, b.active), (ImportStatus.queued, true));

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../../data/recipe.dart';
 import '../../data/translation.dart';
@@ -82,6 +83,10 @@ class ImportQueue {
 
   /// Status writes, in order (so a late "running" never overwrites the result).
   Future<void> _writes = Future.value();
+
+  /// Completes when every status write queued so far is on disk.
+  @visibleForTesting
+  Future<void> get pendingWrites => _writes;
 
   ImportJob? get current => _current;
   List<ImportJob> get waiting => List.unmodifiable(_waiting);
