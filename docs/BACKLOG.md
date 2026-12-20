@@ -7,6 +7,10 @@ Not scheduled yet. Move an item into a phase when it's picked up.
 - `DELETE /jobs/{id}`: cancel a queued or running import job. The app's Cancel button currently
   only stops polling on the device; the job keeps running and its result expires after 24h.
 
+- Web importer: `FetchError` (502, "couldn't reach that site" in the app) also covers HTTP 4xx
+  answers, non-HTML pages and oversized pages. Give those their own result or code so 502 only
+  means a network error or timeout.
+
 ## App
 
 - Import review screen: an "ok" import is currently saved and opened directly. CLAUDE.md says every

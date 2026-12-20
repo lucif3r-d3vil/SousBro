@@ -142,7 +142,43 @@ void main() {
     );
     final blocked = await client().start('https://e.com').states.last as ImportFailed;
     expect(blocked.kind, ImportFailure.blocked);
-    expect(blocked.message, contains('403'));
+    expect(blocked.message, 'cloudflare'); // the server's reason is the message
+    expect(blocked.detail, 'HTTP 403');
+  });
+
+  test('a restricted video shows the server reason, not a network error', () async {
+    acceptImport();
+    const reason =
+        'This Instagram video is restricted to certain audiences. Export cookies.txt from a '
+        'logged-in browser and set SOUSBRO_YTDLP_COOKIES to its path, or paste the caption text instead';
+    jobReplies.add(
+      _job(
+        'done',
+        result: {
+          'status': 'blocked',
+          'source_url': 'https://www.instagram.com/reel/x/',
+          'http_status': null,
+          'reason': reason,
+        },
+      ),
+    );
+
+    final failed = await client().start('https://www.instagram.com/reel/x/').states.last as ImportFailed;
+
+    expect(failed.kind, ImportFailure.blocked);
+    expect(failed.message, reason);
+    expect(failed.detail, isNull);
+  });
+
+  test('an unknown server error (500) is a generic failure that keeps its detail', () async {
+    acceptImport();
+    jobReplies.add(_job('failed', error: {'code': 500, 'detail': 'video fetch failed: Unsupported URL'}));
+
+    final failed = await client().start('https://e.com').states.last as ImportFailed;
+
+    expect(failed.kind, ImportFailure.failed);
+    expect(failed.message, isNot(contains("Couldn't reach")));
+    expect(failed.detail, 'video fetch failed: Unsupported URL');
   });
 
   test('POST errors fail without polling', () async {

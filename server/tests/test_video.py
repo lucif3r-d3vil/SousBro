@@ -9,10 +9,13 @@ from typing import Any
 import pytest
 
 from sousbro.importers.video import (
-    LoginRequiredError,
+    RestrictedVideoError,
     VideoConfig,
+    VideoExtractError,
     VideoImporter,
     caption_has_ingredients,
+    classify_ytdlp_error,
+    clean_share_url,
     detect_platform,
 )
 from sousbro.importers.web import FetchError
@@ -189,7 +192,7 @@ def test_long_video_with_ingredient_caption_still_imports() -> None:
 
 def test_instagram_login_without_cookies_is_blocked() -> None:
     llm, bodies = ok_llm()
-    imp, _ = importer(FakeFetcher(LoginRequiredError("login required")), llm=llm)
+    imp, _ = importer(FakeFetcher(RestrictedVideoError("login required")), llm=llm)
 
     result = imp.import_url(REEL_URL)
 
@@ -203,7 +206,7 @@ def test_instagram_login_without_cookies_is_blocked() -> None:
 def test_login_with_cookies_set_says_they_may_be_stale() -> None:
     llm, _ = ok_llm()
     imp, _ = importer(
-        FakeFetcher(LoginRequiredError("login required")),
+        FakeFetcher(RestrictedVideoError("login required")),
         llm=llm,
         cookies_file="/secret/cookies.txt",
     )
@@ -211,6 +214,158 @@ def test_login_with_cookies_set_says_they_may_be_stale() -> None:
     assert result.status == "blocked"
     assert "expired" in result.reason
     assert "/secret/cookies.txt" not in result.reason  # never echo the path
+
+
+# -- yt-dlp error classification ---------------------------------------------------------
+
+IG_AUDIENCE = (
+    "[Instagram] DSx1abcDEF: This content isn't available to everyone: "
+    "It can't be seen by certain audiences."
+)
+
+
+@pytest.mark.parametrize(
+    ("message", "kind"),
+    [
+        (IG_AUDIENCE, "audience"),
+        (
+            "[Instagram] C0dEreel: Requested content is not available, rate-limit reached or "
+            "login required. Use --cookies, --cookies-from-browser, --username and --password",
+            "login",
+        ),
+        ("[Instagram] C0dEreel: Main webpage is locked behind the login page.", "login"),
+        ("[instagram:user] priya.cooks: This account is private", "private"),
+        ("[youtube] abcDEF12345: Private video. Sign in if you've been granted access", "private"),
+        (
+            "[youtube] abcDEF12345: Sign in to confirm your age. This video may be "
+            "inappropriate for some users.",
+            "age",
+        ),
+        ("[TikTok] 7312345678901234567: This video is age-restricted", "age"),
+        ("[Instagram] C0dEreel: rate-limit reached", "rate_limit"),
+        ("[TikTok] 7312345678901234567: HTTP Error 429: Too Many Requests", "rate_limit"),
+    ],
+)
+def test_restricted_ytdlp_errors_are_classified(message: str, kind: str) -> None:
+    exc = classify_ytdlp_error(message)
+    assert isinstance(exc, RestrictedVideoError)
+    assert exc.kind == kind
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "[youtube] abcDEF12345: Unable to download webpage: <urlopen error timed out>",
+        "[Instagram] C0dEreel: Unable to download API page: [Errno -3] "
+        "Temporary failure in name resolution",
+        "[TikTok] 731: Unable to download webpage: HTTP Error 503: Service Unavailable",
+    ],
+)
+def test_network_ytdlp_errors_stay_fetch_errors(message: str) -> None:
+    assert isinstance(classify_ytdlp_error(message), FetchError)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "[youtube] abcDEF12345: Video unavailable. This video has been removed by the uploader",
+        "[Instagram] C0dEreel: Unable to extract shared data; please report this issue",
+        "Unsupported URL: https://www.instagram.com/stories/x/",
+    ],
+)
+def test_unknown_ytdlp_errors_are_extract_errors(message: str) -> None:
+    exc = classify_ytdlp_error(message)
+    assert isinstance(exc, VideoExtractError)
+    assert message[:40] in str(exc)  # the detail reaches the app
+
+
+def test_instagram_audience_restriction_is_blocked_with_cookie_hint() -> None:
+    llm, bodies = ok_llm()
+    imp, _ = importer(FakeFetcher(classify_ytdlp_error(IG_AUDIENCE)), llm=llm)
+
+    result = imp.import_url(REEL_URL + "?igsh=MWZ4dWx0bXQ5")
+
+    assert result.status == "blocked"
+    assert result.source_url == REEL_URL
+    assert "certain audiences" in result.reason
+    assert "SOUSBRO_YTDLP_COOKIES" in result.reason
+    assert bodies == []
+
+
+def test_youtube_age_restriction_is_blocked_without_cookie_hint() -> None:
+    llm, _ = ok_llm()
+    imp, _ = importer(FakeFetcher(RestrictedVideoError("confirm your age", "age")), llm=llm)
+    result = imp.import_url(SHORT_URL)
+    assert result.status == "blocked"
+    assert result.reason.startswith("This YouTube video is age-restricted")
+    assert "SOUSBRO_YTDLP_COOKIES" not in result.reason
+
+
+def test_restriction_during_audio_download_is_blocked() -> None:
+    llm, _ = ok_llm()
+    meta = info("ytdlp_youtube_short_caption.json", description="Tasty dal! Full video soon.")
+    imp, _ = importer(
+        FakeFetcher(meta, download_error=RestrictedVideoError("private video", "private")),
+        llm=llm,
+    )
+    result = imp.import_url(SHORT_URL)
+    assert result.status == "blocked"
+    assert "private" in result.reason
+
+
+def test_unknown_audio_download_error_falls_back_to_caption() -> None:
+    llm, _ = ok_llm()
+    meta = info("ytdlp_youtube_short_caption.json", description="Tasty dal! Full video soon.")
+    imp, transcriber = importer(
+        FakeFetcher(meta, download_error=VideoExtractError("unable to extract")), llm=llm
+    )
+    result = imp.import_url(SHORT_URL)
+    assert result.status == "ok"
+    assert transcriber.calls == []
+
+
+# -- share URL cleaning ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("url", "clean"),
+    [
+        (
+            "https://www.instagram.com/reel/C0dEreel/?igsh=MWZ4dWx0bXQ5&utm_source=ig_web",
+            "https://www.instagram.com/reel/C0dEreel/",
+        ),
+        (
+            "https://www.tiktok.com/@cook/video/7312345678901234567?_r=1&_t=8abc&avpt=1",
+            "https://www.tiktok.com/@cook/video/7312345678901234567",
+        ),
+        ("https://youtu.be/abcDEF12345?si=XyZ123&t=42", "https://youtu.be/abcDEF12345?t=42"),
+        (
+            "https://www.youtube.com/watch?v=abcDEF12345&feature=share&utm_medium=x&pp=ygU",
+            "https://www.youtube.com/watch?v=abcDEF12345",
+        ),
+        ("https://www.youtube.com/shorts/abcDEF12345?si=XyZ#comments", SHORT_URL),
+        # not a supported video platform: left alone
+        (
+            "https://www.loveandlemons.com/hummus-recipe/?utm_source=pin",
+            "https://www.loveandlemons.com/hummus-recipe/?utm_source=pin",
+        ),
+        ("https://www.facebook.com/watch/?v=123", "https://www.facebook.com/watch/?v=123"),
+    ],
+)
+def test_clean_share_url(url: str, clean: str) -> None:
+    assert clean_share_url(url) == clean
+
+
+def test_source_url_is_stored_clean() -> None:
+    llm, _ = ok_llm()
+    meta = info(
+        "ytdlp_youtube_short_caption.json",
+        webpage_url="https://www.youtube.com/shorts/abcDEF12345?si=tracking",
+    )
+    imp, _ = importer(FakeFetcher(meta), llm=llm)
+    result = imp.import_url(SHORT_URL + "?si=tracking&utm_source=share")
+    assert result.status == "ok"
+    assert str(result.recipe.source_url) == SHORT_URL
 
 
 def test_no_llm_needs_fallback_without_fetching() -> None:

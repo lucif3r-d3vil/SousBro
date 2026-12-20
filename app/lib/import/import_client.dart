@@ -66,6 +66,7 @@ ImportFailed failureForCode(int? code, {String? detail}) => switch (code) {
     detail: detail,
   ),
   413 => ImportFailed(ImportFailure.tooLarge, 'That page is too large to import.', detail: detail),
+  // 502 is reserved for network errors and timeouts on the server side.
   502 => ImportFailed(
     ImportFailure.siteUnreachable,
     "Couldn't reach that site. Check the link, or try again in a minute.",
@@ -109,7 +110,7 @@ class ImportClient {
     }
   }
 
-    /// Starts an import. The work begins in a microtask, so listeners attached right away see
+  /// Starts an import. The work begins in a microtask, so listeners attached right away see
   /// every state; [ImportRun.current] is [ImportStarting] until then.
   ImportRun start(String url) {
     final run = ImportRun._(this, url);
@@ -218,11 +219,14 @@ class ImportRun {
           detail: result!['reason'] as String?,
         );
       case 'blocked':
+        // The server's reason says why (login, private, age or audience restriction, bot
+        // protection) and what to do, so it is the message.
         final http = result!['http_status'];
+        final reason = (result['reason'] as String?)?.trim();
         return ImportFailed(
           ImportFailure.blocked,
-          'This site refused your SousBro server${http == null ? '' : ' (HTTP $http)'}.',
-          detail: result['reason'] as String?,
+          (reason == null || reason.isEmpty) ? "The site wouldn't let your SousBro server in." : reason,
+          detail: http == null ? null : 'HTTP $http',
         );
       default:
         return failureForCode(null, detail: 'empty import result');

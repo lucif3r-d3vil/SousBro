@@ -83,7 +83,7 @@ class _ImportPanelState extends ConsumerState<ImportPanel> {
 
     if (_saved case final saved?) return widget.successBuilder(context, saved);
     if (_saveError != null) {
-      return _Failure(
+      return ImportFailureView(
         message: "The recipe was imported but couldn't be saved on this device.",
         detail: _saveError,
         onClose: widget.onClose,
@@ -92,7 +92,7 @@ class _ImportPanelState extends ConsumerState<ImportPanel> {
     }
 
     return switch (_state) {
-      ImportFailed(:final kind, :final message, :final detail) => _Failure(
+      ImportFailed(:final kind, :final message, :final detail) => ImportFailureView(
         message: message,
         detail: detail,
         onClose: widget.onClose,
@@ -135,16 +135,26 @@ class _ImportPanelState extends ConsumerState<ImportPanel> {
   };
 }
 
-class _Failure extends StatelessWidget {
-  const _Failure({required this.message, this.detail, required this.onClose, this.onRetry});
+/// A failed import: friendly message, plus the server's detail behind a small "Details" toggle.
+class ImportFailureView extends StatefulWidget {
+  const ImportFailureView({super.key, required this.message, this.detail, required this.onClose, this.onRetry});
   final String message;
   final String? detail;
   final VoidCallback onClose;
   final VoidCallback? onRetry;
 
   @override
+  State<ImportFailureView> createState() => _ImportFailureViewState();
+}
+
+class _ImportFailureViewState extends State<ImportFailureView> {
+  bool _showDetail = false;
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final detail = widget.detail?.trim();
+    final hasDetail = detail != null && detail.isNotEmpty;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -157,19 +167,35 @@ class _Failure extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 12),
-        Text(message, style: theme.textTheme.bodyLarge),
-        if (detail != null && detail!.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          Text(detail!, style: theme.textTheme.bodySmall, maxLines: 3, overflow: TextOverflow.ellipsis),
+        Text(widget.message, style: theme.textTheme.bodyLarge),
+        if (hasDetail) ...[
+          const SizedBox(height: 4),
+          TextButton.icon(
+            onPressed: () => setState(() => _showDetail = !_showDetail),
+            style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
+            icon: Icon(_showDetail ? Icons.expand_less : Icons.expand_more, size: 18),
+            label: const Text('Details'),
+          ),
+          if (_showDetail)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              constraints: const BoxConstraints(maxHeight: 160),
+              child: SingleChildScrollView(child: SelectableText(detail, style: theme.textTheme.bodySmall)),
+            ),
         ],
         const SizedBox(height: 16),
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            TextButton(onPressed: onClose, child: const Text('Close')),
-            if (onRetry != null) ...[
+            TextButton(onPressed: widget.onClose, child: const Text('Close')),
+            if (widget.onRetry != null) ...[
               const SizedBox(width: 8),
-              FilledButton(onPressed: onRetry, child: const Text('Try again')),
+              FilledButton(onPressed: widget.onRetry, child: const Text('Try again')),
             ],
           ],
         ),

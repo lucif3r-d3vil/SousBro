@@ -20,6 +20,7 @@ from rq.exceptions import NoSuchJobError
 from rq.job import Job
 
 from sousbro import jobs
+from sousbro.importers.video import VideoExtractError
 from sousbro.importers.web import (
     FetchError,
     HtmlTooLargeError,
@@ -106,6 +107,8 @@ def import_recipe(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except FetchError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except VideoExtractError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
     try:
         job = jobs.enqueue_import(queue, url, body.html)
     except RedisError as exc:

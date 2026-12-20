@@ -99,7 +99,7 @@ Import results (the job's `result`, or the `sync=true` body) have a `status`:
 
 - `extraction_method: "llm"` or `"video"` means the app shows a "check this import" hint.
 - `blocked` means the site refused the server. The app can fetch the page itself and resend `{ url, html }`.
-- Errors: 400 invalid URL, 403 robots.txt disallows, 413 HTML too large, 502 network error or timeout, 503 Redis down. A failed job reports the same codes in `error.code`.
+- Errors: 400 invalid URL, 403 robots.txt disallows, 413 HTML too large, 500 import error (e.g. an unknown yt-dlp failure, with its detail), 502 network error or timeout, 503 Redis down. A failed job reports the same codes in `error.code`. Login, private, age and audience restrictions on videos are a `blocked` result, not an error.
 
 ## Import pipeline rules
 

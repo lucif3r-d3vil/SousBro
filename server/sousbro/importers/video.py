@@ -19,7 +19,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sousbro.importers.web import FetchError, validate_url
 from sousbro.llm.client import LLMClient
@@ -55,6 +55,27 @@ _SHORTLINK_HOSTS = frozenset({"youtu.be", "fb.watch", "vm.tiktok.com", "vt.tikto
 
 # Leading bullets, emoji and other symbols on caption lines ("🧄 2 cloves garlic")
 _LEAD_SYMBOLS_RE = re.compile(r"^[^\w½¼¾⅓⅔⅛]+")
+
+
+# Query params worth keeping on share links. Everything else (?igsh=, ?si=, ?avpt=, utm_*...)
+# is tracking and is dropped, so the stored source_url is clean.
+_KEEP_PARAMS: dict[str, frozenset[str]] = {
+    "youtube": frozenset({"v", "t"}),
+    "instagram": frozenset(),
+    "tiktok": frozenset(),
+}
+
+
+def clean_share_url(url: str) -> str:
+    """Strip tracking params and the fragment from Instagram/TikTok/YouTube links.
+    Other URLs are returned unchanged."""
+    platform = detect_platform(url)
+    keep = _KEEP_PARAMS.get(platform) if platform else None
+    if keep is None:
+        return url
+    parts = urlsplit(url.strip())
+    params = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k in keep]
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(params), ""))
 
 
 def detect_platform(url: str) -> str | None:
@@ -94,14 +115,23 @@ def caption_has_ingredients(caption: str) -> bool:
 # -- interfaces ------------------------------------------------------------------------
 
 
-class LoginRequiredError(Exception):
-    """The platform wants a logged-in session (cookies) to show this video."""
+class RestrictedVideoError(Exception):
+    """The platform won't show this video to the server. `kind` is one of: login, private,
+    age, audience, rate_limit. Becomes a `blocked` result, not a failure."""
+
+    def __init__(self, message: str, kind: str = "login") -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+class VideoExtractError(Exception):
+    """yt-dlp failed for a reason that is neither a restriction nor a network error."""
 
 
 class VideoFetcher(Protocol):
     def extract_info(self, url: str) -> dict[str, Any]:
         """Metadata only (title, description, uploader, thumbnail, duration). No download.
-        Raises LoginRequiredError or FetchError."""
+        Raises RestrictedVideoError, FetchError (network) or VideoExtractError."""
         ...
 
     def download_audio(self, url: str, dest_dir: Path) -> Path:
@@ -115,15 +145,66 @@ class Transcriber(Protocol):
 
 # -- yt-dlp ----------------------------------------------------------------------------
 
-_LOGIN_MARKERS = (
-    "login required",
-    "log in",
-    "sign in",
-    "requested content is not available",
-    "rate-limit reached or login",
-    "use --cookies",
-    "cookies-from-browser",
+# yt-dlp error text -> restriction kind, checked in order against the lowercased message.
+# "age" is matched as phrases only: a bare "age" would also hit "page" and "message".
+_RESTRICTION_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("private", ("private video", "video is private", "account is private")),
+    (
+        "age",
+        ("age-restricted", "age restricted", "confirm your age", "inappropriate for some users"),
+    ),
+    (
+        "audience",
+        (
+            "isn't available to everyone",
+            "is not available to everyone",
+            "can't be seen by certain audiences",
+            "cannot be seen by certain audiences",
+        ),
+    ),
+    (
+        "login",
+        (
+            "login required",
+            "behind the login",
+            "log in",
+            "sign in",
+            "requested content is not available",
+            "use --cookies",
+            "cookies-from-browser",
+        ),
+    ),
+    (
+        "rate_limit",
+        ("rate-limit reached", "rate limit reached", "too many requests", "http error 429"),
+    ),
 )
+# Only these mean the network failed (502, "couldn't reach that site").
+_NETWORK_MARKERS = (
+    "timed out",
+    "connection refused",
+    "connection reset",
+    "connection aborted",
+    "remote end closed connection",
+    "network is unreachable",
+    "no route to host",
+    "name or service not known",
+    "temporary failure in name resolution",
+    "nodename nor servname",
+    "urlopen error",
+    "http error 5",
+)
+
+
+def classify_ytdlp_error(message: str) -> Exception:
+    """RestrictedVideoError (-> blocked), FetchError (network, 502) or VideoExtractError (500)."""
+    lower = message.lower()
+    for kind, markers in _RESTRICTION_MARKERS:
+        if any(m in lower for m in markers):
+            return RestrictedVideoError(message, kind)
+    if any(m in lower for m in _NETWORK_MARKERS):
+        return FetchError(f"video fetch failed: {message[:300]}")
+    return VideoExtractError(f"video fetch failed: {message[:300]}")
 
 
 class _QuietLogger:
@@ -169,9 +250,7 @@ class YtDlpFetcher:
                 info = ydl.extract_info(url, download=download)
         except yt_dlp.utils.DownloadError as exc:
             msg = _strip_ansi(str(exc)).removeprefix("ERROR: ")
-            if any(marker in msg.lower() for marker in _LOGIN_MARKERS):
-                raise LoginRequiredError(msg) from None
-            raise FetchError(f"video fetch failed: {msg[:300]}") from None
+            raise classify_ytdlp_error(msg) from None
         if not isinstance(info, dict):
             raise FetchError("video fetch returned no metadata")
         return info
@@ -265,7 +344,7 @@ class VideoImporter:
     def import_url(
         self, url: str, progress: Progress | None = None
     ) -> ImportOk | NeedsLLMFallback | Blocked:
-        url = validate_url(url)
+        url = clean_share_url(validate_url(url))
         report = progress or (lambda _msg: None)
         platform = detect_platform(url) or "video"
 
@@ -279,10 +358,13 @@ class VideoImporter:
         report("reading video info")
         try:
             info = self._fetcher.extract_info(url)
-        except LoginRequiredError:
-            return Blocked(source_url=url, http_status=None, reason=self._login_reason(platform))
+        except RestrictedVideoError as exc:
+            return Blocked(
+                source_url=url, http_status=None, reason=self._restricted_reason(platform, exc.kind)
+            )
 
-        source_url = _http(info.get("webpage_url")) or url
+        webpage_url = _http(info.get("webpage_url"))
+        source_url = clean_share_url(webpage_url) if webpage_url else url
         title = _str(info.get("title"))
         caption = _str(info.get("description")) or ""
 
@@ -333,11 +415,13 @@ class VideoImporter:
             report("downloading audio")
             try:
                 audio = self._fetcher.download_audio(url, Path(tmp))
-            except LoginRequiredError:
+            except RestrictedVideoError as exc:
                 return Blocked(
-                    source_url=url, http_status=None, reason=self._login_reason(platform)
+                    source_url=url,
+                    http_status=None,
+                    reason=self._restricted_reason(platform, exc.kind),
                 )
-            except FetchError as exc:
+            except (FetchError, VideoExtractError) as exc:
                 log.warning("audio download failed, using caption only: %s", exc)
                 return None
             report("transcribing audio")
@@ -347,19 +431,34 @@ class VideoImporter:
                 log.exception("transcription failed, using caption only")
                 return None
 
-    def _login_reason(self, platform: str) -> str:
+    def _restricted_reason(self, platform: str, kind: str) -> str:
+        name = _PLATFORM_NAMES.get(platform, platform)
+        what = {
+            "private": f"This {name} video is private",
+            "age": f"This {name} video is age-restricted",
+            "audience": f"This {name} video is restricted to certain audiences",
+            "rate_limit": f"{name} is rate-limiting your server",
+        }.get(kind, f"{name} requires a login for this video")
         if self._config.cookies_file:
+            # never echo the cookies path
             return (
-                f"{platform} refused the request even with SOUSBRO_YTDLP_COOKIES set; "
-                "the cookies may have expired, so export a fresh cookies.txt"
+                f"{what}, even with SOUSBRO_YTDLP_COOKIES set; the cookies may have expired "
+                "(export a fresh cookies.txt) or that account can't see it"
             )
         if platform == "instagram":
             return (
-                "Instagram requires a login for this video. Export cookies.txt from a "
-                "logged-in browser and set SOUSBRO_YTDLP_COOKIES to its path, or paste the "
-                "caption text instead"
+                f"{what}. Export cookies.txt from a logged-in browser and set "
+                "SOUSBRO_YTDLP_COOKIES to its path, or paste the caption text instead"
             )
-        return f"{platform} requires a login for this video; paste the recipe text instead"
+        return f"{what}; paste the recipe text instead"
+
+
+_PLATFORM_NAMES = {
+    "youtube": "YouTube",
+    "instagram": "Instagram",
+    "tiktok": "TikTok",
+    "facebook": "Facebook",
+}
 
 
 def _llm_text(title: str | None, caption: str, transcript: str | None) -> str:

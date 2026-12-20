@@ -13,7 +13,12 @@ from rq import Queue, SimpleWorker
 
 from sousbro import jobs
 from sousbro.api.main import app
-from sousbro.importers.video import VideoConfig, VideoImporter
+from sousbro.importers.video import (
+    VideoConfig,
+    VideoExtractError,
+    VideoImporter,
+    classify_ytdlp_error,
+)
 from tests.conftest import html_response, override_api
 from tests.test_llm import DRAFT, make_llm, reply
 from tests.test_video import SHORT_URL, FakeFetcher, FakeTranscriber, info
@@ -96,6 +101,39 @@ def test_failed_job_reports_error_code(setup: tuple[TestClient, Queue]) -> None:
     assert body["status"] == "failed"
     assert body["result"] is None
     assert body["error"]["code"] == 403
+
+
+def _use_video_fetcher(fetcher: FakeFetcher) -> None:
+    assert jobs._service is not None
+    llm, _ = make_llm(reply(json.dumps(DRAFT)))
+    jobs._service.video = VideoImporter(llm, VideoConfig(), fetcher=fetcher)
+
+
+def test_unknown_video_error_fails_with_500_and_keeps_detail(
+    setup: tuple[TestClient, Queue],
+) -> None:
+    client, queue = setup
+    _use_video_fetcher(FakeFetcher(VideoExtractError("video fetch failed: Unsupported URL")))
+    job_id = client.post("/import", json={"url": SHORT_URL}).json()["job_id"]
+    run_worker(queue)
+    body = client.get(f"/jobs/{job_id}").json()
+    assert body["status"] == "failed"
+    assert body["error"] == {"code": 500, "detail": "video fetch failed: Unsupported URL"}
+
+
+def test_restricted_video_job_is_done_and_blocked(setup: tuple[TestClient, Queue]) -> None:
+    client, queue = setup
+    _use_video_fetcher(
+        FakeFetcher(classify_ytdlp_error("[Instagram] x: This content isn't available to everyone"))
+    )
+    url = "https://www.instagram.com/reel/C0dEreel/?igsh=abc"
+    job_id = client.post("/import", json={"url": url}).json()["job_id"]
+    run_worker(queue)
+    body = client.get(f"/jobs/{job_id}").json()
+    assert body["status"] == "done"
+    assert body["result"]["status"] == "blocked"
+    assert body["result"]["source_url"] == "https://www.instagram.com/reel/C0dEreel/"
+    assert "SOUSBRO_YTDLP_COOKIES" in body["result"]["reason"]
 
 
 def test_invalid_url_is_rejected_before_queueing(setup: tuple[TestClient, Queue]) -> None:

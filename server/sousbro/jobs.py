@@ -10,6 +10,7 @@ from redis import Redis
 from rq import Queue, get_current_job
 from rq.job import Job, JobStatus
 
+from sousbro.importers.video import VideoExtractError
 from sousbro.importers.web import (
     FetchError,
     HtmlTooLargeError,
@@ -45,6 +46,7 @@ _ERROR_CODES: tuple[tuple[type[Exception], int], ...] = (
     (RobotsDisallowedError, 403),
     (HtmlTooLargeError, 413),
     (FetchError, 502),
+    (VideoExtractError, 500),
 )
 
 _service: ImportService | None = None
@@ -91,10 +93,11 @@ def run_import_job(url: str, html: str | None = None) -> dict[str, Any]:
     try:
         result = get_service().run(url, html, progress=progress)
     except Exception as exc:
-        code = next((c for cls, c in _ERROR_CODES if isinstance(exc, cls)), 500)
+        known = next((c for cls, c in _ERROR_CODES if isinstance(exc, cls)), None)
+        code = known or 500
         if job is not None:
             # Known errors keep their message; anything else stays generic (no internals).
-            detail = str(exc) if code != 500 else "internal error during import"
+            detail = str(exc) if known else "internal error during import"
             job.meta["error"] = {"code": code, "detail": detail}
             job.meta["progress"] = "failed"
             job.save_meta()  # type: ignore[no-untyped-call]
