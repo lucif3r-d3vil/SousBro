@@ -40,11 +40,14 @@
             android:name=".ImportForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
-        <!-- Share-to-import: a transparent window over the app that shared the link. -->
+        <!-- Share-to-import: a bottom sheet over the app that shared the link, with a dimmed scrim.
+             Not resizeable, so HyperOS doesn't turn it into a floating (freeform) window. -->
         <activity
             android:name=".ShareImportActivity"
             android:exported="true"
             android:excludeFromRecents="true"
+            android:resizeableActivity="false"
+            android:supportsPictureInPicture="false"
             android:taskAffinity="dev.sousbro.app.share"
             android:launchMode="singleTask"
             android:theme="@style/ShareSheetTheme"
