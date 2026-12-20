@@ -83,6 +83,14 @@ class AiSettingsStore {
     );
   }
 
+  /// Like [load], but re-reads shared_preferences first. Each Flutter engine (the app, the
+  /// import worker) keeps its own cached copy, so a change saved in one is only seen by the
+  /// other after a reload. Use this wherever settings decide an import.
+  Future<AiSettings> loadFresh([AiProvider? provider]) async {
+    await _prefs.reload();
+    return load(provider);
+  }
+
   Future<void> save(AiSettings s) async {
     await _prefs.setString(_providerKey, s.provider.name);
     await _prefs.setString(_modelKey(s.provider), s.model.trim());
@@ -136,7 +144,7 @@ class AiConfig {
 
 /// The usable AI config, or null when there's no key or the settings are incomplete.
 Future<AiConfig?> loadAiConfig(AiSettingsStore settings, ApiKeyStore keys) async {
-  final s = settings.load();
+  final s = await settings.loadFresh(); // never a stale copy: settings apply to the next import
   if (s.problem != null) return null;
   final key = await keys.read(s.provider);
   if (key == null) return null;
