@@ -89,10 +89,10 @@ void main() {
         expect(contrastRatio(buttonText, bg), greaterThanOrEqualTo(4.5), reason: 'text buttons');
         expect(contrastRatio(c.primary, bg), greaterThanOrEqualTo(3), reason: 'Tomato accents and large text');
         expect(contrastRatio(c.onTertiaryContainer, c.tertiaryContainer), greaterThanOrEqualTo(4.5), reason: 'banners');
-        if (m != AppThemeMode.light) {
-          // Light keeps white on Tomato buttons, which is AA for large text only (brand rule).
-          expect(contrastRatio(c.onPrimary, c.primary), greaterThanOrEqualTo(4.5), reason: 'filled buttons');
-        }
+        expect(c.onPrimary, Brand.charcoal, reason: 'Charcoal text and icons on Tomato');
+        expect(contrastRatio(c.onPrimary, c.primary), greaterThanOrEqualTo(4.5), reason: 'text on Tomato');
+        expect(contrastRatio(c.onPrimaryContainer, c.primaryContainer), greaterThanOrEqualTo(4.5), reason: 'FAB');
+        expect(contrastRatio(c.onError, c.error), greaterThanOrEqualTo(4.5), reason: 'badges');
       });
     }
 
@@ -117,6 +117,37 @@ void main() {
       expect(AppThemeMode.system.darkTheme.scaffoldBackgroundColor, Brand.charcoal);
     });
   });
+
+  for (final m in [AppThemeMode.light, AppThemeMode.dark, AppThemeMode.amoled]) {
+    testWidgets('${m.label}: every Tomato-filled component has AA text/icons', (tester) async {
+      late BuildContext ctx;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: themeFor(m),
+          home: Builder(
+            builder: (c) {
+              ctx = c;
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+      void check(String what, ButtonStyle style) {
+        final bg = style.backgroundColor!.resolve({})!;
+        final fg = style.foregroundColor!.resolve({})!;
+        expect(contrastRatio(fg, bg), greaterThanOrEqualTo(4.5), reason: what);
+      }
+
+      check('FilledButton', FilledButton(onPressed: () {}, child: const Text('Save')).defaultStyleOf(ctx));
+      check(
+        'FilledButton.icon',
+        FilledButton.icon(onPressed: () {}, icon: const Icon(Icons.add), label: const Text('Add')).defaultStyleOf(ctx),
+      );
+      final c = Theme.of(ctx).colorScheme;
+      // Step numbers on the recipe page, checkbox/radio marks: onPrimary on primary.
+      expect(contrastRatio(c.onPrimary, c.primary), greaterThanOrEqualTo(4.5), reason: 'step avatar, checkmarks');
+    });
+  }
 
   group('choosing a theme', () {
     late List<MethodCall> calls;

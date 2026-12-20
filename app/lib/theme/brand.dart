@@ -35,7 +35,8 @@ abstract final class BrandTheme {
       seedColor: Brand.tomato,
       brightness: brightness,
       primary: isDark ? Brand.tomatoOnDark : Brand.tomato,
-      onPrimary: isDark ? Brand.charcoal : Colors.white,
+      // Charcoal on Tomato in every theme: white on Tomato is only 3.2:1 (fails AA for normal text).
+      onPrimary: Brand.charcoal,
       tertiary: Brand.herb,
       onTertiary: Colors.white,
       surface: isDark ? Brand.charcoal : Brand.cream,
