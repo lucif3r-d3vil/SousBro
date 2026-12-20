@@ -36,6 +36,15 @@ UPDATE_GOLDENS=1 flutter test test/web_importer_test.dart
 git diff test/fixtures/golden/   # review every change before committing
 ```
 
+## Theme goldens (`app/test/goldens/`)
+
+One screenshot per theme (Light, Dark, AMOLED black) of a sample screen, with the bundled fonts.
+Rendering differs slightly between platforms; they are made on Linux. After an intended theme change:
+
+```bash
+flutter test test/theme_test.dart --update-goldens
+```
+
 ## Forcing the LLM fallback by hand
 
 To try the AI path on a page that has recipe data, remove its JSON-LD and serve it from any host:

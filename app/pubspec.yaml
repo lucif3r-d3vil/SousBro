@@ -74,9 +74,15 @@ flutter_launcher_icons:
     background_color: "#FFF8EE"
     theme_color: "#F2542D"
 
+# Light = Tomato. Dark (and System in dark mode) = Charcoal; on Android 12+ the icon keeps a Tomato
+# background so the hat's Charcoal band stays visible. AMOLED's black splash lives in
+# android/app/src/main/res/values*/splash_themes.xml (set at runtime on Android 13+).
 flutter_native_splash:
   color: "#F2542D"
+  color_dark: "#1E1B18"
   image: "../branding/android/drawable-xxxhdpi/splash_icon.png"
   android_12:
     color: "#F2542D"
+    color_dark: "#1E1B18"
+    icon_background_color_dark: "#F2542D"
     image: "../branding/android/drawable-xxxhdpi/splash_icon.png"

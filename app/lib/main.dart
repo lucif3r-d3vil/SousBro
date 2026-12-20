@@ -17,9 +17,10 @@ import 'import/ocr/tessdata.dart';
 import 'import/video/video_bridge.dart';
 import 'import/worker/import_worker.dart';
 import 'providers.dart';
+import 'theme/app_theme.dart';
 
-Future<List<Override>> _overrides(AppDatabase db, ImageStore images) async => [
-  sharedPrefsProvider.overrideWithValue(await SharedPreferences.getInstance()),
+Future<List<Override>> _overrides(AppDatabase db, ImageStore images, SharedPreferences prefs) async => [
+  sharedPrefsProvider.overrideWithValue(prefs),
   databaseProvider.overrideWithValue(db),
   imageStoreProvider.overrideWithValue(images),
 ];
@@ -45,10 +46,12 @@ Future<void> main() async {
   final background = BackgroundImport();
   background.events.where((e) => e.isFinal).listen((_) => db.markTablesUpdated({db.recipes}));
   AppLifecycleListener(onResume: () => db.markTablesUpdated({db.recipes}));
+  final prefs = await SharedPreferences.getInstance();
+  unawaited(syncThemeToPlatform(prefs));
   runApp(
     ProviderScope(
       overrides: [
-        ...await _overrides(db, images),
+        ...await _overrides(db, images, prefs),
         backgroundImportProvider.overrideWithValue(background),
         importInboxProvider.overrideWithValue(inbox),
         tessdataStoreProvider.overrideWithValue(await TessdataStore.open(sha256: MethodChannelVideoBridge().sha256)),

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Splash themes picked at runtime (MainActivity, Android 13+) to match Settings > Appearance.
+         Below Android 12 these are unused; the real ones are in values-v31. -->
+    <style name="SplashTheme.Light" parent="@android:style/Theme.Light.NoTitleBar" />
+    <style name="SplashTheme.Dark" parent="@android:style/Theme.Black.NoTitleBar" />
+    <style name="SplashTheme.Amoled" parent="@android:style/Theme.Black.NoTitleBar" />
+</resources>
