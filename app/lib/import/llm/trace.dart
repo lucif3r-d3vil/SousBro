@@ -54,3 +54,34 @@ String formatBytes(int n) =>
     n < 1024 * 1024 ? '${(n / 1024).toStringAsFixed(0)} KB' : '${(n / 1048576).toStringAsFixed(1)} MB';
 
 String formatElapsed(Duration d) => '${(d.inMilliseconds / 1000).toStringAsFixed(1)}s';
+
+/// Everything Details needs about one import: a header (entry point, provider and model, route,
+/// caption) and the trace of every AI call. Never holds the key.
+class ImportLog {
+  ImportLog({Iterable<String> secrets = const [], bool? echo})
+    : trace = AiTrace(secrets: secrets, echo: echo ?? !kReleaseMode);
+
+  final AiTrace trace;
+  final _header = <String>[];
+
+  List<String> get header => List.unmodifiable(_header);
+
+  /// Adds a header line ("Route: ..."), with URLs cut to host + path.
+  void note(String line) => _header.add(scrubUrls(line));
+
+  /// The full Details text: header, then [detail], then "AI calls:" (always present).
+  String compose(String? detail) => [
+    ..._header,
+    if (detail != null && detail.trim().isNotEmpty) detail.trim(),
+    'AI calls:',
+    trace.isEmpty ? 'no AI calls made' : '$trace',
+  ].join('\n');
+}
+
+/// "123 chars, starts "...", ends "..."" for a caption (one line, for Details).
+String describeCaption(String caption) {
+  final flat = caption.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (flat.isEmpty) return 'empty';
+  if (flat.length <= 160) return '${caption.length} chars: "$flat"';
+  return '${caption.length} chars, starts "${flat.substring(0, 80)}", ends "${flat.substring(flat.length - 80)}"';
+}

@@ -145,8 +145,8 @@ class Harness {
     importer = VideoImporter(
       bridge: bridge,
       dio: dio,
-      textClient: (_) {
-        final c = FakeChat(textReplies);
+      textClient: (_, trace) {
+        final c = FakeChat(textReplies, trace: trace);
         textChats.add(c);
         return c;
       },
@@ -167,8 +167,20 @@ class Harness {
   final stages = <String>[];
   late final VideoImporter importer;
 
-  Future<ImportResult> run(String url, AiConfig? ai, {CancelToken? cancelToken}) =>
-      importer.importUrl(url, detectVideoPlatform(url)!, ai: ai, cancelToken: cancelToken, onStage: stages.add);
+  /// The last run's Details header and AI trace.
+  ImportLog log = ImportLog(echo: false);
+
+  Future<ImportResult> run(String url, AiConfig? ai, {CancelToken? cancelToken}) {
+    log = ImportLog(secrets: [?ai?.apiKey], echo: false);
+    return importer.importUrl(
+      url,
+      detectVideoPlatform(url)!,
+      ai: ai,
+      cancelToken: cancelToken,
+      onStage: stages.add,
+      log: log,
+    );
+  }
 }
 
 Future<String> tempFile(Directory dir, int bytes, {String name = 'audio', String ext = 'm4a'}) async {
@@ -509,11 +521,12 @@ void main() {
           kind: LlmErrorKind.upload,
         ),
       );
-      final r = await Harness(bridge, files: files).run(igReel, gemini) as ResultFailed;
+      final h = Harness(bridge, files: files);
+      final r = await h.run(igReel, gemini) as ResultFailed;
       expect(r.reason, FailReason.aiUploadFailed);
       expect(r.detail, startsWith('No HTTP status'));
       expect(r.detail, contains('SocketException: reset'));
-      expect(r.detail, contains('AI calls:\n(none'), reason: 'never an empty "AI calls:" section');
+      expect(h.log.compose(r.detail), contains('AI calls:\nno AI calls made'), reason: 'never an empty "AI calls:" section');
     });
 
     test('no answer from Gemini: "unreachable", not an API-key error', () async {
@@ -531,8 +544,10 @@ void main() {
       final r = await h.run(igReel, gemini) as ResultFailed;
       expect(r.reason, FailReason.aiUnreachable);
       expect(r.detail, contains('Connection closed before full header was received'));
-      expect(r.detail, contains('AI calls:\n+'), reason: 'the failed, in-progress call is in the trace');
-      expect(r.detail, contains('generate POST stub, try 1'));
+      final details = h.log.compose(r.detail);
+      expect(details, contains('AI calls:\n+'), reason: 'the failed, in-progress call is in the trace');
+      expect(details, contains('generate POST stub, try 1'));
+      expect(details, contains('Route: video clip'));
       expect(bridge.downloads.map((d) => d.name), ['video'], reason: 'no audio retry on a network failure');
     });
 
@@ -683,7 +698,7 @@ void main() {
     test('the importer runs the weekly check', () async {
       final (e, bridge, _) = await engine({}, now);
       bridge.meta = info('ytdlp_youtube_short_caption.json');
-      final importer = VideoImporter(bridge: bridge, engine: e, textClient: (_) => FakeChat([draftJson]));
+      final importer = VideoImporter(bridge: bridge, engine: e, textClient: (_, _) => FakeChat([draftJson]));
       await importer.importUrl(ytShort, VideoPlatform.youtube, ai: gemini);
       expect(bridge.calls, containsAllInOrder(['ensureReady', 'update', 'getInfo']));
     });
@@ -692,6 +707,61 @@ void main() {
   group('ImportService routing', () {
     ImportService svc(VideoImporter? video, AiConfig? ai, FakeAdapter web) =>
         ImportService(web: WebImporter(dio: fakeDio(web)), loadAi: () async => ai, video: video);
+
+    test('caption-only "no recipe": Details keep the header and the caption call (regression)', () async {
+      // The reported failure: a provider that can't read video, and the LLM finds no recipe in
+      // the caption. Details used to end at the reason, with no "AI calls:" at all.
+      final llm = FakeAdapter({
+        'https://or.example/chat/completions': (_) => ResponseBody.fromString(
+          jsonEncode({
+            'choices': [
+              {
+                'message': {'content': '{"error":"no_recipe"}'},
+              },
+            ],
+          }),
+          200,
+        ),
+      });
+      final bridge = FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json'));
+      final video = VideoImporter(
+        bridge: bridge,
+        textClient: (ai, trace) => LlmClient(ai, dio: fakeDio(llm), trace: trace),
+      );
+      final last = await svc(video, openRouter, FakeAdapter()).start(igReel, source: ImportSource.paste).states.last;
+      final failed = last as ImportFailed;
+      expect(failed.kind, ImportFailure.videoNeedsGemini);
+      final d = failed.detail!;
+      expect(d, startsWith('Entry: paste\nProvider: OpenRouter, model m\nVideo reading: no (needs Gemini)\nURL: '));
+      expect(d, contains('Caption: '));
+      expect(d, contains('Route: caption only (provider OpenRouter cannot read video)'));
+      expect(d, contains('caption only (provider cannot read video): LLM found no recipe'));
+      expect(d, contains('AI calls:\n'));
+      expect(d, contains('chat POST https://or.example/chat/completions model=m'));
+      expect(d, contains('chat -> HTTP 200'));
+      expect(d, isNot(contains("apiKey: 'k'")));
+    });
+
+    test('share and paste: the same link gives the same route, caption and recipe', () async {
+      Future<(List<String>, ImportState)> run(ImportSource source) async {
+        final h = Harness(FakeBridge(meta: info('ytdlp_youtube_short_caption.json')));
+        final r = svc(h.importer, gemini, FakeAdapter()).start('https://youtu.be/abcDEF12345?si=x', source: source);
+        final last = await r.states.last;
+        return (r.log.header.where((l) => !l.startsWith('Entry:')).toList(), last);
+      }
+
+      final (shareHeader, shareResult) = await run(ImportSource.share);
+      final (pasteHeader, pasteResult) = await run(ImportSource.paste);
+      expect(shareHeader, pasteHeader);
+      expect(shareHeader, contains('Route: caption (it lists ingredients)'));
+      expect(shareHeader.firstWhere((l) => l.startsWith('Caption: ')), contains('chars'));
+      expect(shareHeader, contains('Provider: Gemini, model gemini-x'));
+      expect(shareHeader, contains('Video reading: yes (Gemini)'));
+      expect(
+        ((shareResult as ImportSucceeded).recipe.title, shareResult.recipe.sourceUrl),
+        ((pasteResult as ImportSucceeded).recipe.title, pasteResult.recipe.sourceUrl),
+      );
+    });
 
     test('video links go to the video importer, never the web importer', () async {
       final web = FakeAdapter();

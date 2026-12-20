@@ -20,7 +20,7 @@ const ai = AiConfig(baseUrl: 'https://llm.example/v1', model: 'm', apiKey: 'sk-t
     ImportService(
       web: WebImporter(dio: fakeDio(adapter)),
       loadAi: () async => config,
-      llmFactory: (c) => LlmClient(c, dio: fakeDio(llmAdapter ?? FakeAdapter())),
+      llmFactory: (c, t) => LlmClient(c, dio: fakeDio(llmAdapter ?? FakeAdapter()), trace: t),
     ),
     adapter,
   );
