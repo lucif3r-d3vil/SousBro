@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../data/db/database.dart';
 import '../../data/image_store.dart';
 import '../../providers.dart';
+import '../auto_translate.dart';
 import '../import_inbox.dart';
 import '../import_service.dart';
 import '../ocr/tessdata.dart';
@@ -84,6 +85,11 @@ Future<void> runImportWorker() async {
     saveRecipe: db.saveRecipe,
     host: ChannelQueueHost(),
     purgeClips: () => bridge.purgeRetained(retainedClipTtl),
+    autoTranslate: autoTranslateWith(
+      container.read(recipeTranslatorProvider),
+      container.read(aiSettingsStoreProvider).loadAutoTranslateLanguage,
+    ),
+    saveTranslation: db.saveTranslation,
   );
   await bridge.purgeRetained(retainedClipTtl).catchError((Object _) {});
   workerChannel.setMethodCallHandler((call) async {

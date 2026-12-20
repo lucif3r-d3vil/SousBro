@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -5,6 +6,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../data/recipe.dart';
 import '../data/recipe_actions.dart';
+import '../data/translation.dart';
+import '../import/llm/translate.dart';
 import '../providers.dart';
 import '../theme/brand.dart';
 import 'format.dart';
@@ -33,11 +36,81 @@ class RecipeDetailScreen extends ConsumerWidget {
   }
 }
 
-enum _Action { duplicate, delete }
+enum _Action { translate, duplicate, delete }
 
-class _RecipeView extends ConsumerWidget {
+class _RecipeView extends ConsumerStatefulWidget {
   const _RecipeView({required this.recipe});
   final Recipe recipe;
+
+  @override
+  ConsumerState<_RecipeView> createState() => _RecipeViewState();
+}
+
+class _RecipeViewState extends ConsumerState<_RecipeView> {
+  /// The language shown: null for the original. Starts on the auto-translate language, if
+  /// this recipe has a translation in it.
+  String? _lang;
+  bool _langPicked = false;
+
+  Recipe get recipe => widget.recipe;
+
+  Future<void> _translate() async {
+    final current = languageFor(recipe.language)?.code;
+    final lang = await showDialog<TranslationLanguage>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Translate to'),
+        children: [
+          for (final l in translationLanguages)
+            if (l.code != current) SimpleDialogOption(onPressed: () => Navigator.pop(context, l), child: Text(l.label)),
+        ],
+      ),
+    );
+    if (lang == null || !mounted) return;
+    final outcome = await showDialog<TranslateOutcome>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => TranslateProgressDialog(recipe: recipe, language: lang),
+    );
+    if (!mounted || outcome == null) return;
+    switch (outcome) {
+      case Translated(:final translation):
+        await ref.read(databaseProvider).saveTranslation(recipe.id, translation);
+        setState(() {
+          _lang = translation.lang;
+          _langPicked = true;
+        });
+      case TranslateNeedsKey():
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Translating needs AI. Add a free API key in Settings.'),
+            action: SnackBarAction(label: 'Settings', onPressed: () => context.push('/settings')),
+          ),
+        );
+      case TranslateFailed(:final message, :final detail):
+        await showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text("Couldn't translate"),
+            content: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(message),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: const Text('Details'),
+                    children: [SelectableText(detail, style: Theme.of(context).textTheme.bodySmall)],
+                  ),
+                ],
+              ),
+            ),
+            actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+          ),
+        );
+    }
+  }
 
   Future<void> _duplicate(BuildContext context, WidgetRef ref) async {
     final copy = await duplicateRecipe(ref.read(databaseProvider), ref.read(imageStoreProvider), recipe);
@@ -77,9 +150,15 @@ class _RecipeView extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final r = recipe;
+    final translations = ref.watch(translationsProvider(recipe.id)).value ?? const <RecipeTranslation>[];
+    if (!_langPicked) {
+      final auto = ref.read(aiSettingsStoreProvider).autoTranslateLanguage;
+      _lang = translations.any((t) => t.lang == auto) ? auto : null;
+    }
+    final shown = translations.where((t) => t.lang == _lang).firstOrNull;
+    final r = shown?.applyTo(recipe) ?? recipe;
     final meta = [
       if (r.servings case final s?) 'Serves ${formatQuantity(s)}',
       if (r.totalMin ?? _sum(r.prepMin, r.cookMin) case final t?) '$t min',
@@ -98,10 +177,12 @@ class _RecipeView extends ConsumerWidget {
               ),
               PopupMenuButton<_Action>(
                 onSelected: (a) => switch (a) {
+                  _Action.translate => _translate(),
                   _Action.duplicate => _duplicate(context, ref),
                   _Action.delete => _delete(context, ref),
                 },
                 itemBuilder: (_) => const [
+                  PopupMenuItem(value: _Action.translate, child: Text('Translate')),
                   PopupMenuItem(value: _Action.duplicate, child: Text('Duplicate')),
                   PopupMenuItem(value: _Action.delete, child: Text('Delete')),
                 ],
@@ -119,6 +200,33 @@ class _RecipeView extends ConsumerWidget {
             sliver: SliverList.list(
               children: [
                 if (r.needsCheck) ...[_CheckImportBanner(method: r.extractionMethod!), const SizedBox(height: 16)],
+                if (translations.isNotEmpty) ...[
+                  LanguageToggle(
+                    original: languageFor(recipe.language)?.name,
+                    languages: [for (final t in translations) t.lang],
+                    selected: _lang,
+                    onSelected: (lang) => setState(() {
+                      _lang = lang;
+                      _langPicked = true;
+                    }),
+                  ),
+                  if (shown != null && shown.isStaleFor(recipe))
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'The recipe changed after this translation was made.',
+                              style: theme.textTheme.bodyMedium,
+                            ),
+                          ),
+                          TextButton(onPressed: _translate, child: const Text('Translate again')),
+                        ],
+                      ),
+                    ),
+                  const SizedBox(height: 16),
+                ],
                 Text(r.title, style: theme.textTheme.headlineMedium),
                 const SizedBox(height: 8),
                 _SourceRow(recipe: r),
@@ -156,6 +264,98 @@ class _RecipeView extends ConsumerWidget {
   }
 
   static int? _sum(int? a, int? b) => (a == null && b == null) ? null : (a ?? 0) + (b ?? 0);
+}
+
+/// "Original / Hindi / …": which language the recipe page shows.
+class LanguageToggle extends StatelessWidget {
+  const LanguageToggle({
+    super.key,
+    required this.original,
+    required this.languages,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  /// The original's language name, if known.
+  final String? original;
+  final List<String> languages;
+  final String? selected;
+  final void Function(String? lang) onSelected;
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    child: SegmentedButton<String>(
+      showSelectedIcon: false,
+      segments: [
+        ButtonSegment(value: '', label: Text(original == null ? 'Original' : 'Original ($original)')),
+        for (final l in languages) ButtonSegment(value: l, label: Text(languageFor(l)?.name ?? l)),
+      ],
+      selected: {selected ?? ''},
+      onSelectionChanged: (v) => onSelected(v.first.isEmpty ? null : v.first),
+    ),
+  );
+}
+
+/// Runs one translation, with its stage and Cancel. Pops the [TranslateOutcome], or null when
+/// cancelled.
+class TranslateProgressDialog extends ConsumerStatefulWidget {
+  const TranslateProgressDialog({super.key, required this.recipe, required this.language});
+  final Recipe recipe;
+  final TranslationLanguage language;
+
+  @override
+  ConsumerState<TranslateProgressDialog> createState() => _TranslateProgressDialogState();
+}
+
+class _TranslateProgressDialogState extends ConsumerState<TranslateProgressDialog> {
+  final _cancel = CancelToken();
+  String _stage = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _run();
+  }
+
+  Future<void> _run() async {
+    TranslateOutcome? out;
+    try {
+      out = await ref
+          .read(recipeTranslatorProvider)
+          .translate(
+            widget.recipe,
+            widget.language,
+            cancelToken: _cancel,
+            onStage: (s) {
+              if (mounted) setState(() => _stage = s);
+            },
+          );
+    } on Object catch (e) {
+      out = _cancel.isCancelled ? null : TranslateFailed("Couldn't translate this recipe.", '$e');
+    }
+    if (mounted && !_cancel.isCancelled) Navigator.pop(context, out);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    content: Row(
+      children: [
+        const SizedBox.square(dimension: 24, child: CircularProgressIndicator(strokeWidth: 2.5)),
+        const SizedBox(width: 16),
+        Expanded(child: Text(_stage.isEmpty ? 'Translating to ${widget.language.name}…' : '$_stage…')),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () {
+          _cancel.cancel();
+          Navigator.pop(context);
+        },
+        child: const Text('Cancel'),
+      ),
+    ],
+  );
 }
 
 class _CheckImportBanner extends StatelessWidget {

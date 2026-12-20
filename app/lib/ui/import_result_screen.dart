@@ -80,6 +80,8 @@ class _ImportResultScreenState extends ConsumerState<ImportResultScreen> {
           recipe: recipe,
           isNew: true,
           onSaved: (context, saved) {
+            // Auto-translate's result is stored with the recipe (stale if review changed it).
+            if (e.translation case final t?) unawaited(ref.read(databaseProvider).saveTranslation(saved.id, t));
             // Listed as saved on the Imports screen for a day.
             unawaited(ref.read(importInboxProvider).put(e.copyWith(savedRecipeId: saved.id, clearRecipe: true)));
             context.pushReplacement('/recipe/${saved.id}');

@@ -271,7 +271,7 @@ class ImportTile extends StatelessWidget {
     final line = switch (e.status) {
       ImportStatus.queued || ImportStatus.running => e.stage ?? '',
       ImportStatus.failed => e.message ?? '',
-      ImportStatus.done => e.title ?? '',
+      ImportStatus.done => e.message ?? e.title ?? '', // e.g. auto-translate didn't work
     };
     return ListTile(
       leading: icon,
@@ -308,19 +308,42 @@ class ImportTile extends StatelessWidget {
     );
   }
 
-  /// Long-press: a sheet with "Remove from list" (cancels a running import first).
+  /// Long-press: "Remove from list" (cancels a running import first), and the Details of a
+  /// finished import that has a note (auto-translate failed).
   Future<void> _confirmRemove(BuildContext context) async {
-    final remove = await showModalBottomSheet<bool>(
+    final showDetails = entry.ok && entry.detail != null;
+    final action = await showModalBottomSheet<String>(
       context: context,
       builder: (context) => SafeArea(
-        child: ListTile(
-          leading: const Icon(Icons.delete_outline),
-          title: Text(entry.active ? 'Cancel and remove from list' : 'Remove from list'),
-          subtitle: entry.ok && entry.savedRecipeId != null ? const Text('The saved recipe stays.') : null,
-          onTap: () => Navigator.pop(context, true),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (showDetails)
+              ListTile(
+                leading: const Icon(Icons.info_outline),
+                title: const Text('View details'),
+                onTap: () => Navigator.pop(context, 'details'),
+              ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: Text(entry.active ? 'Cancel and remove from list' : 'Remove from list'),
+              subtitle: entry.ok && entry.savedRecipeId != null ? const Text('The saved recipe stays.') : null,
+              onTap: () => Navigator.pop(context, 'remove'),
+            ),
+          ],
         ),
       ),
     );
-    if (remove == true) onDismiss(entry);
+    if (action == 'remove') onDismiss(entry);
+    if (action == 'details' && context.mounted) {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(entry.message ?? 'Details'),
+          content: SingleChildScrollView(child: SelectableText(entry.detail!)),
+          actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+        ),
+      );
+    }
   }
 }

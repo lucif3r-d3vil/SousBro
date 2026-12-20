@@ -9,6 +9,8 @@ Not scheduled yet. Move an item into a phase (CLAUDE.md "Roadmap") when it's pic
 - **Image and text import:** share a photo or pasted text of a recipe (Phase 0).
 - **F-Droid:** build recipe with `--dart-define=SOUSBRO_FDROID=true` (yt-dlp auto-update off by
   default; F-Droid will likely flag NonFreeNet for the GitHub update check, as it does for Seal).
+- **Include translations in export:** translations (`recipe_translations`, schema v3) are kept out
+  of the Recipe JSON export for now. Add them as an optional block, keeping the original as is.
 
 ## Later (Phase 1 and 2)
 

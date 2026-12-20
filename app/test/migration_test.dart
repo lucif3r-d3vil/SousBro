@@ -5,6 +5,7 @@ import 'package:sousbro/data/db/database.dart';
 
 import 'generated_migrations/schema.dart';
 import 'generated_migrations/schema_v1.dart' as v1;
+import 'generated_migrations/schema_v2.dart' as v2;
 
 void main() {
   late SchemaVerifier verifier;
@@ -50,6 +51,53 @@ void main() {
     expect(r.editedAt, isNull);
     expect(r.imagePath, isNull);
     expect(r.needsCheck, isTrue, reason: 'an unreviewed llm import still asks for a check');
+    await db.close();
+  });
+
+  test('v2 -> v3 matches the v3 schema (and v1 -> v3)', () async {
+    for (final from in [1, 2]) {
+      final connection = await verifier.startAt(from);
+      final db = AppDatabase(connection);
+      await verifier.migrateAndValidate(db, 3);
+      await db.close();
+    }
+  });
+
+  test('v2 -> v3 keeps existing recipes and their search; translations start empty', () async {
+    final schema = await verifier.schemaAt(2);
+    final old = v2.DatabaseAtV2(schema.newConnection());
+    await old.customStatement(
+      "INSERT INTO recipes (id, title, tags, diet, source_url, extraction_method, created_at, updated_at, "
+      "edited_at, image_path) VALUES ('r2', 'Poha', '[]', '[]', 'https://site.example/poha', 'schema', "
+      "'2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z', '2026-06-02T00:00:00.000Z', 'poha.jpg')",
+    );
+    await old.customStatement(
+      "INSERT INTO ingredient_groups (id, recipe_id, position, name) VALUES (1, 'r2', 0, NULL)",
+    );
+    await old.customStatement(
+      "INSERT INTO ingredients (group_id, position, raw, quantity, unit, item) "
+      "VALUES (1, 0, '2 cups thick poha', 2.0, 'cup', 'thick poha')",
+    );
+    await old.customStatement("INSERT INTO steps (recipe_id, position, text) VALUES ('r2', 0, 'Rinse the poha.')");
+    // recipe_search is created by a raw statement in onCreate, so the generated schema lacks it.
+    await old.customStatement(
+      "CREATE VIRTUAL TABLE recipe_search USING fts5("
+      "recipe_id UNINDEXED, title, ingredients, tokenize = 'unicode61 remove_diacritics 2')",
+    );
+    await old.customStatement(
+      "INSERT INTO recipe_search (recipe_id, title, ingredients) VALUES ('r2', 'Poha', 'thick poha')",
+    );
+    await old.close();
+
+    final db = AppDatabase(schema.newConnection());
+    final r = (await db.getRecipe('r2'))!;
+    expect(r.title, 'Poha');
+    expect(r.imagePath, 'poha.jpg');
+    expect(r.editedAt, isNotNull);
+    expect(r.ingredientGroups.single.items.single.quantity, 2);
+    expect(r.steps.single.text, 'Rinse the poha.');
+    expect(await db.getTranslations('r2'), isEmpty);
+    expect((await db.watchRecipes(query: 'poha').first).single.id, 'r2');
     await db.close();
   });
 }

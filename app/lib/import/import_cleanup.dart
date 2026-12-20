@@ -25,8 +25,7 @@ class ImportsCleaner {
   final Future<void> Function(String id) clearNotification;
 
   /// Saved and failed imports (not drafts waiting for review, not running ones).
-  static bool isFinished(InboxEntry e) =>
-      (e.ok && e.savedRecipeId != null) || e.status == ImportStatus.failed;
+  static bool isFinished(InboxEntry e) => (e.ok && e.savedRecipeId != null) || e.status == ImportStatus.failed;
 
   /// Removes one entry: cancels it first if it is running or waiting.
   Future<void> remove(InboxEntry e) async {
