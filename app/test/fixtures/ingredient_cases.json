@@ -1,0 +1,781 @@
+{
+  "_comment": "Ingredient parser cases exported from the legacy Python parser (tests/test_ingredients.py). The Dart parser must produce exactly these fields.",
+  "cases": [
+    {
+      "raw": "1 1/2 cups all-purpose flour",
+      "quantity": 1.5,
+      "quantity_max": null,
+      "unit": "cup",
+      "item": "all-purpose flour",
+      "note": null
+    },
+    {
+      "raw": "1½ tsp salt",
+      "quantity": 1.5,
+      "quantity_max": null,
+      "unit": "tsp",
+      "item": "salt",
+      "note": null
+    },
+    {
+      "raw": "½ cup milk",
+      "quantity": 0.5,
+      "quantity_max": null,
+      "unit": "cup",
+      "item": "milk",
+      "note": null
+    },
+    {
+      "raw": "3/4 cup sugar",
+      "quantity": 0.75,
+      "quantity_max": null,
+      "unit": "cup",
+      "item": "sugar",
+      "note": null
+    },
+    {
+      "raw": "1.5 kg mutton",
+      "quantity": 1.5,
+      "quantity_max": null,
+      "unit": "kg",
+      "item": "mutton",
+      "note": null
+    },
+    {
+      "raw": "2-3 cloves garlic, minced",
+      "quantity": 2.0,
+      "quantity_max": 3.0,
+      "unit": "clove",
+      "item": "garlic",
+      "note": "minced"
+    },
+    {
+      "raw": "2–3 green chillies, slit",
+      "quantity": 2.0,
+      "quantity_max": 3.0,
+      "unit": null,
+      "item": "green chillies",
+      "note": "slit"
+    },
+    {
+      "raw": "2 to 3 cups water",
+      "quantity": 2.0,
+      "quantity_max": 3.0,
+      "unit": "cup",
+      "item": "water",
+      "note": null
+    },
+    {
+      "raw": "200g paneer, cubed",
+      "quantity": 200.0,
+      "quantity_max": null,
+      "unit": "g",
+      "item": "paneer",
+      "note": "cubed"
+    },
+    {
+      "raw": "500 ml water",
+      "quantity": 500.0,
+      "quantity_max": null,
+      "unit": "ml",
+      "item": "water",
+      "note": null
+    },
+    {
+      "raw": "1 lb chicken thighs",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "lb",
+      "item": "chicken thighs",
+      "note": null
+    },
+    {
+      "raw": "8 oz cream cheese, softened",
+      "quantity": 8.0,
+      "quantity_max": null,
+      "unit": "oz",
+      "item": "cream cheese",
+      "note": "softened"
+    },
+    {
+      "raw": "2 tbsp. butter, melted",
+      "quantity": 2.0,
+      "quantity_max": null,
+      "unit": "tbsp",
+      "item": "butter",
+      "note": "melted"
+    },
+    {
+      "raw": "2 T olive oil",
+      "quantity": 2.0,
+      "quantity_max": null,
+      "unit": "tbsp",
+      "item": "olive oil",
+      "note": null
+    },
+    {
+      "raw": "1 t vanilla extract",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "tsp",
+      "item": "vanilla extract",
+      "note": null
+    },
+    {
+      "raw": "1/2 teaspoon turmeric powder",
+      "quantity": 0.5,
+      "quantity_max": null,
+      "unit": "tsp",
+      "item": "turmeric powder",
+      "note": null
+    },
+    {
+      "raw": "1 (14 oz) can diced tomatoes, drained",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "can",
+      "item": "diced tomatoes",
+      "note": "14 oz; drained"
+    },
+    {
+      "raw": "1 katori toor dal (soaked)",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "katori",
+      "item": "toor dal",
+      "note": "soaked"
+    },
+    {
+      "raw": "2 katoris rice",
+      "quantity": 2.0,
+      "quantity_max": null,
+      "unit": "katori",
+      "item": "rice",
+      "note": null
+    },
+    {
+      "raw": "1 no. Green chilli",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": null,
+      "item": "Green chilli",
+      "note": null
+    },
+    {
+      "raw": "2 nos onions, chopped",
+      "quantity": 2.0,
+      "quantity_max": null,
+      "unit": null,
+      "item": "onions",
+      "note": "chopped"
+    },
+    {
+      "raw": "3 Nos. tomatoes",
+      "quantity": 3.0,
+      "quantity_max": null,
+      "unit": null,
+      "item": "tomatoes",
+      "note": null
+    },
+    {
+      "raw": "4 pcs eggs",
+      "quantity": 4.0,
+      "quantity_max": null,
+      "unit": null,
+      "item": "eggs",
+      "note": null
+    },
+    {
+      "raw": "1 pc. bay leaf",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": null,
+      "item": "bay leaf",
+      "note": null
+    },
+    {
+      "raw": "2 pieces chicken",
+      "quantity": 2.0,
+      "quantity_max": null,
+      "unit": "piece",
+      "item": "chicken",
+      "note": null
+    },
+    {
+      "raw": "1 inch ginger, grated",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "inch",
+      "item": "ginger",
+      "note": "grated"
+    },
+    {
+      "raw": "a pinch of hing",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "pinch",
+      "item": "hing",
+      "note": null
+    },
+    {
+      "raw": "pinch of salt",
+      "quantity": null,
+      "quantity_max": null,
+      "unit": "pinch",
+      "item": "salt",
+      "note": null
+    },
+    {
+      "raw": "Salt to taste",
+      "quantity": null,
+      "quantity_max": null,
+      "unit": null,
+      "item": "Salt",
+      "note": "to taste"
+    },
+    {
+      "raw": "salt and pepper, to taste",
+      "quantity": null,
+      "quantity_max": null,
+      "unit": null,
+      "item": "salt and pepper",
+      "note": "to taste"
+    },
+    {
+      "raw": "Coriander leaves for garnish",
+      "quantity": null,
+      "quantity_max": null,
+      "unit": null,
+      "item": "Coriander leaves",
+      "note": "for garnish"
+    },
+    {
+      "raw": "1/2 tsp red chilli powder (or as per taste)",
+      "quantity": 0.5,
+      "quantity_max": null,
+      "unit": "tsp",
+      "item": "red chilli powder",
+      "note": "as per taste"
+    },
+    {
+      "raw": "one onion, finely chopped",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": null,
+      "item": "onion",
+      "note": "finely chopped"
+    },
+    {
+      "raw": "3 tomatoes",
+      "quantity": 3.0,
+      "quantity_max": null,
+      "unit": null,
+      "item": "tomatoes",
+      "note": null
+    },
+    {
+      "raw": "2 large eggs",
+      "quantity": 2.0,
+      "quantity_max": null,
+      "unit": null,
+      "item": "eggs",
+      "note": "large"
+    },
+    {
+      "raw": "1 small garlic clove",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "clove",
+      "item": "garlic",
+      "note": "small"
+    },
+    {
+      "raw": "1 medium onion, finely chopped",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": null,
+      "item": "onion",
+      "note": "medium; finely chopped"
+    },
+    {
+      "raw": "2 celery stalks, diced",
+      "quantity": 2.0,
+      "quantity_max": null,
+      "unit": "stalk",
+      "item": "celery",
+      "note": "diced"
+    },
+    {
+      "raw": "a large onion",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": null,
+      "item": "onion",
+      "note": "large"
+    },
+    {
+      "raw": "1 large can chickpeas",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "can",
+      "item": "chickpeas",
+      "note": "large"
+    },
+    {
+      "raw": "1 heaped tsp garam masala",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "tsp",
+      "item": "garam masala",
+      "note": "heaped"
+    },
+    {
+      "raw": "Dash ground paprika, sumac, or Za'atar for serving",
+      "quantity": null,
+      "quantity_max": null,
+      "unit": "dash",
+      "item": "ground paprika, sumac, or Za'atar",
+      "note": "for serving"
+    },
+    {
+      "raw": "salt, pepper and cumin",
+      "quantity": null,
+      "quantity_max": null,
+      "unit": null,
+      "item": "salt, pepper and cumin",
+      "note": null
+    },
+    {
+      "raw": "1 tsp cumin, coriander, and fennel seeds",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "tsp",
+      "item": "cumin, coriander, and fennel seeds",
+      "note": null
+    },
+    {
+      "raw": "2 cloves garlic, peeled, and minced",
+      "quantity": 2.0,
+      "quantity_max": null,
+      "unit": "clove",
+      "item": "garlic",
+      "note": "peeled, and minced"
+    },
+    {
+      "raw": "1 onion, peeled and chopped",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": null,
+      "item": "onion",
+      "note": "peeled and chopped"
+    },
+    {
+      "raw": "1 chicken, skin and bones removed",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": null,
+      "item": "chicken",
+      "note": "skin and bones removed"
+    },
+    {
+      "raw": "1 tsp salt, smoked paprika and cumin",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "tsp",
+      "item": "salt, smoked paprika and cumin",
+      "note": null
+    },
+    {
+      "raw": "1 tsp dried oregano, basil and thyme",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "tsp",
+      "item": "dried oregano, basil and thyme",
+      "note": null
+    },
+    {
+      "raw": "1 tsp salt, dried oregano and thyme",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "tsp",
+      "item": "salt, dried oregano and thyme",
+      "note": null
+    },
+    {
+      "raw": "1 onion, finely chopped",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": null,
+      "item": "onion",
+      "note": "finely chopped"
+    },
+    {
+      "raw": "1 sprig curry leaves",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "sprig",
+      "item": "curry leaves",
+      "note": null
+    },
+    {
+      "raw": "2 cups rice (washed, soaked 30 min)",
+      "quantity": 2.0,
+      "quantity_max": null,
+      "unit": "cup",
+      "item": "rice",
+      "note": "washed, soaked 30 min"
+    },
+    {
+      "raw": "- 1 cup yogurt",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "cup",
+      "item": "yogurt",
+      "note": null
+    },
+    {
+      "raw": "Juice of 1 lemon",
+      "quantity": null,
+      "quantity_max": null,
+      "unit": null,
+      "item": "Juice of 1 lemon",
+      "note": null
+    },
+    {
+      "raw": "a few curry leaves",
+      "quantity": null,
+      "quantity_max": null,
+      "unit": null,
+      "item": "a few curry leaves",
+      "note": null
+    },
+    {
+      "raw": "1 lemon",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": null,
+      "item": "lemon",
+      "note": null
+    },
+    {
+      "raw": "2",
+      "quantity": null,
+      "quantity_max": null,
+      "unit": null,
+      "item": "2",
+      "note": null
+    },
+    {
+      "raw": "1 cup",
+      "quantity": null,
+      "quantity_max": null,
+      "unit": null,
+      "item": "1 cup",
+      "note": null
+    },
+    {
+      "raw": "(optional)",
+      "quantity": null,
+      "quantity_max": null,
+      "unit": null,
+      "item": "(optional)",
+      "note": null
+    },
+    {
+      "raw": "½",
+      "quantity": null,
+      "quantity_max": null,
+      "unit": null,
+      "item": "½",
+      "note": null
+    },
+    {
+      "raw": "3-2 cups flour",
+      "quantity": 3.0,
+      "quantity_max": null,
+      "unit": "cup",
+      "item": "flour",
+      "note": null
+    },
+    {
+      "raw": "२ कप चावल",
+      "quantity": 2.0,
+      "quantity_max": null,
+      "unit": null,
+      "item": "कप चावल",
+      "note": null
+    },
+    {
+      "raw": "१½ cups flour",
+      "quantity": 1.5,
+      "quantity_max": null,
+      "unit": "cup",
+      "item": "flour",
+      "note": null
+    },
+    {
+      "raw": "1/0 cup sugar",
+      "quantity": null,
+      "quantity_max": null,
+      "unit": null,
+      "item": "cup sugar",
+      "note": null
+    },
+    {
+      "raw": "2 2/3 cups oats",
+      "quantity": 2.6666666666666665,
+      "quantity_max": null,
+      "unit": "cup",
+      "item": "oats",
+      "note": null
+    },
+    {
+      "raw": "0.25 kg paneer",
+      "quantity": 0.25,
+      "quantity_max": null,
+      "unit": "kg",
+      "item": "paneer",
+      "note": null
+    },
+    {
+      "raw": "2 or 3 eggs",
+      "quantity": 2.0,
+      "quantity_max": 3.0,
+      "unit": null,
+      "item": "eggs",
+      "note": null
+    },
+    {
+      "raw": "Two cups water",
+      "quantity": 2.0,
+      "quantity_max": null,
+      "unit": "cup",
+      "item": "water",
+      "note": null
+    },
+    {
+      "raw": "half cup curd",
+      "quantity": 0.5,
+      "quantity_max": null,
+      "unit": "cup",
+      "item": "curd",
+      "note": null
+    },
+    {
+      "raw": "1 fl oz rum",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "fl oz",
+      "item": "rum",
+      "note": null
+    },
+    {
+      "raw": "1 fl. oz gin",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "fl oz",
+      "item": "gin",
+      "note": null
+    },
+    {
+      "raw": "3 cloves",
+      "quantity": null,
+      "quantity_max": null,
+      "unit": null,
+      "item": "3 cloves",
+      "note": null
+    },
+    {
+      "raw": "1 (400g) tin coconut milk",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "can",
+      "item": "coconut milk",
+      "note": "400g"
+    },
+    {
+      "raw": "a handful of mint leaves",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "handful",
+      "item": "mint leaves",
+      "note": null
+    },
+    {
+      "raw": "1 tbsp ghee or oil, as needed",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "tbsp",
+      "item": "ghee or oil",
+      "note": "as needed"
+    },
+    {
+      "raw": "4 eggs, beaten, at room temperature",
+      "quantity": 4.0,
+      "quantity_max": null,
+      "unit": null,
+      "item": "eggs",
+      "note": "beaten, at room temperature"
+    },
+    {
+      "raw": "1½cups flour",
+      "quantity": 1.5,
+      "quantity_max": null,
+      "unit": "cup",
+      "item": "flour",
+      "note": null
+    },
+    {
+      "raw": "1 T. sugar",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "tbsp",
+      "item": "sugar",
+      "note": null
+    },
+    {
+      "raw": "2 C water",
+      "quantity": 2.0,
+      "quantity_max": null,
+      "unit": "cup",
+      "item": "water",
+      "note": null
+    },
+    {
+      "raw": "1 Pinch salt",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "pinch",
+      "item": "salt",
+      "note": null
+    },
+    {
+      "raw": "• 2 tsp. cumin seeds",
+      "quantity": 2.0,
+      "quantity_max": null,
+      "unit": "tsp",
+      "item": "cumin seeds",
+      "note": null
+    },
+    {
+      "raw": "1/3 cup olive oil",
+      "quantity": 0.3333333333333333,
+      "quantity_max": null,
+      "unit": "cup",
+      "item": "olive oil",
+      "note": null
+    },
+    {
+      "raw": "1 2/3 cups stock",
+      "quantity": 1.6666666666666667,
+      "quantity_max": null,
+      "unit": "cup",
+      "item": "stock",
+      "note": null
+    },
+    {
+      "raw": "12 oz. pasta (dried)",
+      "quantity": 12.0,
+      "quantity_max": null,
+      "unit": "oz",
+      "item": "pasta",
+      "note": "dried"
+    },
+    {
+      "raw": "1 1/2 - 2 cups broth",
+      "quantity": 1.5,
+      "quantity_max": 2.0,
+      "unit": "cup",
+      "item": "broth",
+      "note": null
+    },
+    {
+      "raw": "2 extra-large eggs",
+      "quantity": 2.0,
+      "quantity_max": null,
+      "unit": null,
+      "item": "eggs",
+      "note": "extra-large"
+    },
+    {
+      "raw": "1 bunch cilantro, chopped",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "bunch",
+      "item": "cilantro",
+      "note": "chopped"
+    },
+    {
+      "raw": "salt",
+      "quantity": null,
+      "quantity_max": null,
+      "unit": null,
+      "item": "salt",
+      "note": null
+    },
+    {
+      "raw": "1 cup café au lait, chilled",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "cup",
+      "item": "café au lait",
+      "note": "chilled"
+    },
+    {
+      "raw": "2 lbs chicken, cut into pieces",
+      "quantity": 2.0,
+      "quantity_max": null,
+      "unit": "lb",
+      "item": "chicken",
+      "note": "cut into pieces"
+    },
+    {
+      "raw": "1 x 400g can tomatoes",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": null,
+      "item": "x 400g can tomatoes",
+      "note": null
+    },
+    {
+      "raw": "3 Tbsp",
+      "quantity": null,
+      "quantity_max": null,
+      "unit": null,
+      "item": "3 Tbsp",
+      "note": null
+    },
+    {
+      "raw": "pinch",
+      "quantity": null,
+      "quantity_max": null,
+      "unit": null,
+      "item": "pinch",
+      "note": null
+    },
+    {
+      "raw": "1 kg  potatoes ,  peeled",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "kg",
+      "item": "potatoes",
+      "note": "peeled"
+    },
+    {
+      "raw": "1 inch piece ginger",
+      "quantity": 1.0,
+      "quantity_max": null,
+      "unit": "inch",
+      "item": "ginger",
+      "note": null
+    },
+    {
+      "raw": "2 mutthi poha",
+      "quantity": 2.0,
+      "quantity_max": null,
+      "unit": "handful",
+      "item": "poha",
+      "note": null
+    }
+  ]
+}
