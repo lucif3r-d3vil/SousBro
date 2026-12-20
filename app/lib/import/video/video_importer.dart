@@ -418,7 +418,8 @@ class _Run {
   /// Details for an AI failure: the HTTP status and the provider's message first, then the trace.
   String _details(String reason, int? status) {
     final head = status != null ? 'HTTP $status' : 'No HTTP status: the provider gave no answer';
-    return [head, scrubUrls(reason), if (!trace.isEmpty) 'AI calls:\n$trace'].join('\n');
+    final calls = trace.isEmpty ? '(none: the import failed before any call to Gemini)' : '$trace';
+    return [head, scrubUrls(reason), 'AI calls:\n$calls'].join('\n');
   }
 
   Future<ImportResult> captionOnly(String why) async {

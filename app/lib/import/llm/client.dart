@@ -26,9 +26,12 @@ enum LlmErrorKind {
 /// The LLM call failed (network, timeout, HTTP error or unexpected response).
 /// Messages never contain the API key.
 class LlmError implements Exception {
-  const LlmError(this.message, {this.statusCode, this.kind = LlmErrorKind.response});
+  const LlmError(this.message, {this.statusCode, this.kind = LlmErrorKind.response, this.dropped = false});
   final String message;
   final LlmErrorKind kind;
+
+  /// The connection was aborted or reset partway (worth one automatic retry).
+  final bool dropped;
 
   /// The provider's HTTP status, when there was one.
   final int? statusCode;
@@ -112,6 +115,32 @@ String _short(Object o) {
   return s.length > 300 ? '${s.substring(0, 300)}…' : s;
 }
 
+/// True when a request died because the connection was aborted, reset or closed early, as when
+/// Android cuts a backgrounded app's network ("Software caused connection abort", errno 103).
+/// Timeouts, HTTP errors and cancels are not drops.
+bool isConnectionDrop(Object e) {
+  if (e is DioException) {
+    if (e.type != DioExceptionType.connectionError && e.type != DioExceptionType.unknown) return false;
+    return isConnectionDrop(e.error ?? e.message ?? '');
+  }
+  final s = e.toString().toLowerCase();
+  return const [
+    'connection abort',
+    'connection reset',
+    'connection closed',
+    'broken pipe',
+    'errno = 103',
+    'errno = 104',
+    'errno = 32',
+  ].any(s.contains);
+}
+
+/// Any other exception thrown during a request (not a Dio one) -> a network [LlmError].
+LlmError llmUnexpectedError(Object e, {String what = 'LLM request'}) {
+  final cause = scrubUrls('${e.runtimeType}: ${_short(e)}');
+  return LlmError('$what failed: could not reach the provider ($cause)', kind: LlmErrorKind.network, dropped: isConnectionDrop(e));
+}
+
 /// Dio failure -> [LlmError] (timeout vs network, with the cause). Cancellation is rethrown
 /// unchanged by callers.
 LlmError llmNetworkError(DioException e, {String what = 'LLM request'}) {
@@ -124,7 +153,11 @@ LlmError llmNetworkError(DioException e, {String what = 'LLM request'}) {
       kind: LlmErrorKind.timeout,
     ),
     DioExceptionType.badCertificate => LlmError('$what failed: invalid HTTPS certificate', kind: LlmErrorKind.network),
-    _ => LlmError('$what failed: could not reach the provider ($cause)', kind: LlmErrorKind.network),
+    _ => LlmError(
+      '$what failed: could not reach the provider ($cause)',
+      kind: LlmErrorKind.network,
+      dropped: isConnectionDrop(e),
+    ),
   };
 }
 

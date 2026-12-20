@@ -128,6 +128,7 @@ class FakeChat implements ChatJsonClient {
   @override
   Future<String> chatJson(List<Map<String, String>> messages, {CancelToken? cancelToken}) async {
     requests.add(messages);
+    trace?.add('generate POST stub, try ${requests.length}'); // as the real client does, before the call
     final r = replies[requests.length - 1];
     if (r is LlmError) throw r;
     return r as String;
@@ -512,6 +513,7 @@ void main() {
       expect(r.reason, FailReason.aiUploadFailed);
       expect(r.detail, startsWith('No HTTP status'));
       expect(r.detail, contains('SocketException: reset'));
+      expect(r.detail, contains('AI calls:\n(none'), reason: 'never an empty "AI calls:" section');
     });
 
     test('no answer from Gemini: "unreachable", not an API-key error', () async {
@@ -529,6 +531,8 @@ void main() {
       final r = await h.run(igReel, gemini) as ResultFailed;
       expect(r.reason, FailReason.aiUnreachable);
       expect(r.detail, contains('Connection closed before full header was received'));
+      expect(r.detail, contains('AI calls:\n+'), reason: 'the failed, in-progress call is in the trace');
+      expect(r.detail, contains('generate POST stub, try 1'));
       expect(bridge.downloads.map((d) => d.name), ['video'], reason: 'no audio retry on a network failure');
     });
 

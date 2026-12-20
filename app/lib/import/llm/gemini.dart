@@ -276,23 +276,35 @@ class GeminiNativeClient implements ChatJsonClient {
       'timeouts send=${timeouts.generateSend.inSeconds}s wait=${timeouts.generateWait.inSeconds}s',
     );
     final clock = Stopwatch()..start();
-    final Response<String> resp;
-    try {
-      resp = await _dio.post<String>(
-        url,
-        data: payload,
-        cancelToken: cancelToken,
-        options: _options(
-          config.apiKey,
-          send: timeouts.generateSend,
-          wait: timeouts.generateWait,
-          headers: {'Content-Type': 'application/json'},
-        ),
-      );
-    } on DioException catch (e) {
-      if (e.type == DioExceptionType.cancel) rethrow;
-      trace.add('generate failed after ${formatElapsed(clock.elapsed)}: ${dioCause(e)}');
-      throw llmNetworkError(e, what: 'Gemini request');
+    Response<String>? resp;
+    for (var attempt = 1; resp == null; attempt++) {
+      try {
+        resp = await _dio.post<String>(
+          url,
+          data: payload,
+          cancelToken: cancelToken,
+          options: _options(
+            config.apiKey,
+            send: timeouts.generateSend,
+            wait: timeouts.generateWait,
+            headers: {'Content-Type': 'application/json'},
+          ),
+        );
+      } on DioException catch (e) {
+        if (e.type == DioExceptionType.cancel) rethrow;
+        trace.add('generate failed after ${formatElapsed(clock.elapsed)}: ${dioCause(e)}');
+        final error = llmNetworkError(e, what: 'Gemini request');
+        if (!error.dropped || attempt > 1) throw error;
+      } on Object catch (e) {
+        // Anything else (a raw SocketException, ...) is traced too, never lost.
+        trace.add('generate failed after ${formatElapsed(clock.elapsed)}: ${e.runtimeType}: $e');
+        final error = llmUnexpectedError(e, what: 'Gemini request');
+        if (!error.dropped || attempt > 1) throw error;
+      }
+      if (resp == null) {
+        trace.add('generate: the connection dropped, retrying once');
+        clock.reset();
+      }
     }
     final status = resp.statusCode ?? 0;
     final body = resp.data ?? '';
@@ -327,7 +339,18 @@ class GeminiFiles {
 
   /// Uploads [path] and waits until Gemini has processed it. Failures are [LlmErrorKind.upload]
   /// (key and quota errors stay [LlmErrorKind.http], so the app points at Settings).
+  /// A dropped connection (abort/reset) starts the upload again once, from the beginning.
   Future<GeminiFile> upload(String path, String mimeType, {CancelToken? cancelToken}) async {
+    try {
+      return await _uploadOnce(path, mimeType, cancelToken);
+    } on LlmError catch (e) {
+      if (!e.dropped) rethrow;
+      trace.add('upload: the connection dropped, retrying once from the start');
+      return _uploadOnce(path, mimeType, cancelToken);
+    }
+  }
+
+  Future<GeminiFile> _uploadOnce(String path, String mimeType, CancelToken? cancelToken) async {
     final file = File(path);
     final length = await file.length();
     var phase = 'starting the upload';
@@ -436,7 +459,14 @@ class GeminiFiles {
       if (e.type == DioExceptionType.cancel) rethrow;
       trace.add('upload ($phase) failed after ${formatElapsed(clock.elapsed)}: ${dioCause(e)}');
       final net = llmNetworkError(e, what: 'upload to Gemini ($phase)');
-      throw LlmError(net.message, kind: LlmErrorKind.upload);
+      throw LlmError(net.message, kind: LlmErrorKind.upload, dropped: net.dropped);
+    } on LlmError {
+      rethrow;
+    } on Object catch (e) {
+      // Anything else (a raw SocketException, a file error, ...) is traced too, never lost.
+      trace.add('upload ($phase) failed after ${formatElapsed(clock.elapsed)}: ${e.runtimeType}: $e');
+      final net = llmUnexpectedError(e, what: 'upload to Gemini ($phase)');
+      throw LlmError(net.message, kind: LlmErrorKind.upload, dropped: net.dropped);
     }
   }
 
