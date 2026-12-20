@@ -2,7 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../import/llm/client.dart';
+import '../import/llm/model_catalog.dart';
 import '../providers.dart';
+import 'settings_fallbacks.dart';
+import 'settings_ocr.dart';
 import '../import/video/video_bridge.dart';
 import '../settings/ai_settings.dart';
 import '../theme/brand.dart';
@@ -110,15 +114,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
     if (!await _save(quiet: true)) return;
     setState(() => _test = _Test.running);
-    final error = await testAiProvider(
-      ref.read(settingsDioProvider),
-      baseUrl: _form.baseUrl,
-      apiKey: _key.text.trim(),
-    );
+    final error = await testAiProvider(ref.read(settingsDioProvider), baseUrl: _form.baseUrl, apiKey: _key.text.trim());
+    var message = error ?? 'It works. Recipes without structured data will be read by ${_provider.label}.';
+    if (error == null && _provider == AiProvider.gemini) {
+      // Which fallback models does this key have? Only those are offered and used.
+      final store = ref.read(aiSettingsStoreProvider);
+      try {
+        final available = await fetchGeminiModels(ref.read(settingsDioProvider), _key.text.trim());
+        await store.setGeminiAvailableModels(available);
+        final missing = store.geminiFallbackModels.where((m) => !available.contains(m)).toList();
+        message += missing.isEmpty
+            ? ' All fallback models are available for this key.'
+            : ' Not available for this key, so skipped: ${missing.join(', ')}.';
+      } on LlmError catch (e) {
+        message += " Couldn't check the fallback models (${e.message}).";
+      }
+    }
     if (!mounted) return;
     setState(() {
       _test = error == null ? _Test.ok : _Test.failed;
-      _message = error ?? 'It works. Recipes without structured data will be read by ${_provider.label}.';
+      _message = message;
     });
   }
 
@@ -170,7 +185,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           TextField(
             controller: _model,
             autocorrect: false,
-            decoration: InputDecoration(labelText: 'Model', helperText: _provider.modelHint, helperMaxLines: 2, errorText: _modelError),
+            decoration: InputDecoration(
+              labelText: 'Model',
+              helperText: _provider.modelHint,
+              helperMaxLines: 2,
+              errorText: _modelError,
+            ),
             onChanged: (_) => _resetTest(),
           ),
           const SizedBox(height: 12),
@@ -236,6 +256,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             'to read the recipe.',
             style: theme.textTheme.bodySmall,
           ),
+          const Divider(height: 48),
+          const FallbackSettingsSection(),
+          const Divider(height: 48),
+          const OcrSettingsSection(),
           const Divider(height: 48),
           const _VideoEngineSection(),
           const Divider(height: 48),

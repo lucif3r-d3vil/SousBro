@@ -3,12 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:uuid/uuid.dart';
 
 import '../import/import_inbox.dart';
 import '../import/import_panel.dart';
 import '../import/import_service.dart';
+import '../import/ocr/tessdata.dart';
 import '../providers.dart';
+import 'settings_ocr.dart';
 import 'editor/recipe_editor_screen.dart';
 
 /// `/import/<id>`: the result of a background import, from its notification or the paste flow.
@@ -34,8 +35,7 @@ class _ImportResultScreenState extends ConsumerState<ImportResultScreen> {
     unawaited(ref.read(backgroundImportProvider).clearResult(widget.importId));
     final e = await ref.read(importInboxProvider).get(widget.importId);
     if (e != null && e.ok && e.savedRecipeId != null) {
-      // Saved by the share flow: nothing left in the inbox, open the editor on the saved recipe.
-      await _remove();
+      // Saved (share flow): it stays on the Imports screen for a day; open the editor on the recipe.
       if (mounted) context.pushReplacement('/recipe/${e.savedRecipeId}/edit');
     }
     return e;
@@ -45,15 +45,12 @@ class _ImportResultScreenState extends ConsumerState<ImportResultScreen> {
 
   void _home() => context.canPop() ? context.pop() : context.go('/');
 
+  /// Retries under the same id, so a clip kept from the failed try isn't downloaded again.
   Future<void> _retry(InboxEntry e) async {
-    await _remove();
-    final id = const Uuid().v4();
-    final bg = ref.read(backgroundImportProvider);
-    await bg.enqueue(id, e.url);
+    await ref.read(backgroundImportProvider).enqueue(e.id, e.url, source: e.source.name);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text("Importing again… you'll get a notification when it's done.")),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text("Importing again… you'll get a notification when it's done.")));
     _home();
   }
 
@@ -83,7 +80,8 @@ class _ImportResultScreenState extends ConsumerState<ImportResultScreen> {
           recipe: recipe,
           isNew: true,
           onSaved: (context, saved) {
-            unawaited(_remove());
+            // Listed as saved on the Imports screen for a day.
+            unawaited(ref.read(importInboxProvider).put(e.copyWith(savedRecipeId: saved.id, clearRecipe: true)));
             context.pushReplacement('/recipe/${saved.id}');
           },
           onDiscard: (context) {
@@ -100,11 +98,9 @@ class _ImportResultScreenState extends ConsumerState<ImportResultScreen> {
           child: ImportFailureView(
             message: e.message ?? "The import didn't finish.",
             detail: e.detail,
-            onClose: () {
-              unawaited(_remove());
-              _home();
-            },
-            onRetry: isRetryable(kind) ? () => _retry(e) : null,
+            onClose: _home, // stays on the Imports screen (Retry, Dismiss) for up to ${inboxTtl.inDays} days
+            onRetry: isRetryable(kind) || e.ocrDataMissing ? () => _retry(e) : null,
+            extra: e.ocrDataMissing ? _OcrOffer(onReady: () => _retry(e)) : null,
             needsAiKey: kind == ImportFailure.needsAiKey || kind == ImportFailure.videoNeedsGemini,
             onOpenSettings: () => context.push('/settings'),
           ),
@@ -112,4 +108,37 @@ class _ImportResultScreenState extends ConsumerState<ImportResultScreen> {
       );
     },
   );
+}
+
+/// "No AI could read the video": offer the on-screen text reader (exact size), then retry.
+class _OcrOffer extends ConsumerWidget {
+  const _OcrOffer({required this.onReady});
+  final VoidCallback onReady;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final store = ref.watch(tessdataStoreProvider);
+    if (store == null) return const SizedBox.shrink();
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'SousBro can read the on-screen text on your phone instead. It needs a one-time download of '
+              '${TessdataSet.fast.sizeLabel}.',
+            ),
+            const SizedBox(height: 8),
+            FilledButton.tonal(
+              onPressed: () async {
+                if (await confirmAndDownloadTessdata(context, store, TessdataSet.fast)) onReady();
+              },
+              child: Text('Download text reader (${TessdataSet.fast.sizeLabel})'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
