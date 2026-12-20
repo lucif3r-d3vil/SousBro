@@ -6,10 +6,14 @@ license = "MIT"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi>=0.168.3",
+    "faster-whisper>=1.2.1",
     "httpx>=0.29.0",
     "pydantic>=2",
     "recipe-scrapers>=15.14.0",
+    "redis>=8.2.1",
+    "rq>=3.1.0",
     "uvicorn[standard]>=0.58.0",
+    "yt-dlp==2026.12.12",  # the ONLY yt-dlp pin; see README "Upgrading yt-dlp"
 ]
 
 [build-system]
@@ -37,7 +41,7 @@ module = ["sousbro.schema.*", "sousbro.llm.*"]
 strict = true
 
 [[tool.mypy.overrides]]
-module = ["recipe_scrapers.*"]
+module = ["recipe_scrapers.*", "yt_dlp.*", "faster_whisper.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
@@ -48,6 +52,7 @@ filterwarnings = [
 
 [dependency-groups]
 dev = [
+    "fakeredis>=2.41.0",
     "mypy>=2.5.0",
     "pytest>=9.2.0",
     "ruff>=0.17.8",

@@ -1,0 +1,68 @@
+# SousBro: import API + RQ worker + Redis.
+#   cp .env.example .env   # then fill in the LLM settings
+#   docker compose up -d --build
+name: sousbro
+
+x-server: &server
+  build: ../server
+  image: sousbro-server:local # one image for api + worker
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    SOUSBRO_REDIS_URL: redis://redis:6379/0
+  restart: unless-stopped
+  depends_on:
+    redis:
+      condition: service_healthy
+
+services:
+  redis:
+    image: redis:8.2-alpine
+    command: ["redis-server", "--save", "60", "1"]
+    volumes:
+      - redis-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  api:
+    <<: *server
+    # No auth yet: published on localhost only. See README "Security" before exposing it.
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  worker:
+    <<: *server
+    command: ["python", "-m", "sousbro.worker"]
+    volumes:
+      - whisper-models:/home/app/.cache # whisper model download, kept across restarts
+      # Instagram: export cookies.txt from a logged-in browser, put it next to this file,
+      # uncomment the line below and set SOUSBRO_YTDLP_COOKIES=/run/secrets/cookies.txt in .env.
+      # - ./cookies.txt:/run/secrets/cookies.txt:ro
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, redis; redis.Redis.from_url(os.environ['SOUSBRO_REDIS_URL']).ping()"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  redis-data:
+  whisper-models:

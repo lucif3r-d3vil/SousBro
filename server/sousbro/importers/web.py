@@ -106,6 +106,10 @@ class WebImporter:
         self._robots: dict[str, urllib.robotparser.RobotFileParser] = {}
         self._next_slot: dict[str, float] = {}
 
+    @property
+    def max_bytes(self) -> int:
+        return self._max_bytes
+
     def close(self) -> None:
         self._client.close()
         if self._llm is not None:

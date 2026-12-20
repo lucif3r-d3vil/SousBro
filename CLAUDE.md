@@ -85,17 +85,21 @@ Recipe {
 - Units are canonical names: metric (`g`, `ml`, ...), US (`cup`, `tbsp`, `oz`, ...) and Indian kitchen measures (`katori`, `pinch`, ...).
 - Every import must store `source_url` and the creator handle when known. Never drop attribution.
 
-Import results (`POST /import`, and later the job API) are HTTP 200 with a `status`:
+`POST /import` queues a job and returns 202 `{ job_id }`. `GET /jobs/{id}` returns
+`{ job_id, status: "queued"|"running"|"done"|"failed", progress?, result?, error?: { code, detail } }`.
+Jobs time out after 5 min and results expire after 24h. `POST /import?sync=true` runs inline and returns the result with HTTP 200.
+
+Import results (the job's `result`, or the `sync=true` body) have a `status`:
 
 ```
-{ status: "ok", recipe: Recipe, extraction_method: "schema" | "llm" }
+{ status: "ok", recipe: Recipe, extraction_method: "schema" | "llm" | "video" }
 { status: "needs_llm_fallback", source_url, reason }
 { status: "blocked", source_url, http_status?, reason }
 ```
 
-- `extraction_method: "llm"` means the app shows a "check this import" hint.
+- `extraction_method: "llm"` or `"video"` means the app shows a "check this import" hint.
 - `blocked` means the site refused the server. The app can fetch the page itself and resend `{ url, html }`.
-- Errors: 400 invalid URL, 403 robots.txt disallows, 413 HTML too large, 502 network error or timeout.
+- Errors: 400 invalid URL, 403 robots.txt disallows, 413 HTML too large, 502 network error or timeout, 503 Redis down. A failed job reports the same codes in `error.code`.
 
 ## Import pipeline rules
 
@@ -128,7 +132,7 @@ Don't build features from later phases unless asked.
 # server
 cd server && uv sync               # install deps
 uv run uvicorn sousbro.api.main:app --reload
-uv run rq worker                   # background jobs (needs redis)
+uv run python -m sousbro.worker    # background jobs (needs redis)
 uv run pytest                      # tests
 uv run ruff check . && uv run ruff format .
 

@@ -1,4 +1,4 @@
-"""Import results. The shape matches the future async job API."""
+"""Import results: the `result` of a finished job (GET /jobs/{id}) or of POST /import?sync=true."""
 
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ class ImportOk(BaseModel):
 
     status: Literal["ok"] = "ok"
     recipe: Recipe
-    # "llm" imports are less reliable: the app shows a "check this import" hint.
-    extraction_method: Literal["schema", "llm"]
+    # "llm" and "video" imports are less reliable: the app shows a "check this import" hint.
+    extraction_method: Literal["schema", "llm", "video"]
 
 
 class NeedsLLMFallback(BaseModel):
