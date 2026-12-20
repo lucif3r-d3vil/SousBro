@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../providers.dart';
+import '../settings/ai_settings.dart';
 import '../theme/brand.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -14,35 +16,103 @@ class SettingsScreen extends ConsumerStatefulWidget {
 enum _Test { idle, running, ok, failed }
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
-  late final _controller = TextEditingController(text: ref.read(serverUrlProvider));
+  late AiProvider _provider;
+  final _baseUrl = TextEditingController();
+  final _model = TextEditingController();
+  final _key = TextEditingController();
+  bool _showKey = false;
+  bool _loadingKey = true;
   _Test _test = _Test.idle;
   String? _message;
-  String? _urlError;
+  String? _baseUrlError;
+  String? _modelError;
+
+  @override
+  void initState() {
+    super.initState();
+    _apply(ref.read(aiSettingsStoreProvider).load());
+  }
+
+  /// Switches the form to another provider: its stored model/base URL and its own key.
+  void _switchTo(AiProvider provider) => setState(() => _apply(ref.read(aiSettingsStoreProvider).load(provider)));
+
+  void _apply(AiSettings s) {
+    _provider = s.provider;
+    _baseUrl.text = s.baseUrl;
+    _model.text = s.model;
+    _key.clear();
+    _loadingKey = true;
+    _test = _Test.idle;
+    _baseUrlError = null;
+    _modelError = null;
+    _loadKey(s.provider);
+  }
+
+  Future<void> _loadKey(AiProvider provider) async {
+    final key = await ref.read(apiKeyStoreProvider).read(provider);
+    if (!mounted || provider != _provider) return;
+    setState(() {
+      _key.text = key ?? '';
+      _loadingKey = false;
+    });
+  }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _baseUrl.dispose();
+    _model.dispose();
+    _key.dispose();
     super.dispose();
   }
 
-  /// Validates and stores the URL. Returns false if it's not a usable http(s) URL.
-  Future<bool> _save() async {
-    final uri = Uri.tryParse(_controller.text.trim());
-    final ok = uri != null && (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty;
-    setState(() => _urlError = ok ? null : 'Enter a URL like http://localhost:8000');
-    if (ok) await ref.read(serverUrlProvider.notifier).set(_controller.text);
-    return ok;
+  AiSettings get _form => AiSettings(
+    provider: _provider,
+    baseUrl: _provider.baseUrl ?? normalizeBaseUrl(_baseUrl.text),
+    model: _model.text.trim(),
+  );
+
+  /// Validates and stores provider, model, base URL and key. Returns false if something's missing.
+  Future<bool> _save({bool quiet = false}) async {
+    final s = _form;
+    final baseErr = _provider.baseUrl == null ? validateBaseUrl(s.baseUrl) : null;
+    final modelErr = s.model.isEmpty ? 'Enter a model name.' : null;
+    setState(() {
+      _baseUrlError = baseErr;
+      _modelError = modelErr;
+    });
+    if (baseErr != null || modelErr != null) return false;
+    await ref.read(aiSettingsStoreProvider).save(s);
+    await ref.read(apiKeyStoreProvider).write(_provider, _key.text);
+    if (!quiet && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('AI settings saved')));
+    }
+    return true;
   }
 
-  Future<void> _testConnection() async {
-    if (!await _save()) return;
+  Future<void> _testKey() async {
+    if (_key.text.trim().isEmpty) {
+      setState(() {
+        _test = _Test.failed;
+        _message = 'Enter an API key first.';
+      });
+      return;
+    }
+    if (!await _save(quiet: true)) return;
     setState(() => _test = _Test.running);
-    final error = await ref.read(importClientProvider).checkHealth();
+    final error = await testAiProvider(
+      ref.read(settingsDioProvider),
+      baseUrl: _form.baseUrl,
+      apiKey: _key.text.trim(),
+    );
     if (!mounted) return;
     setState(() {
       _test = error == null ? _Test.ok : _Test.failed;
-      _message = error ?? 'Connected. Your server is ready to import.';
+      _message = error ?? 'It works. Recipes without structured data will be read by ${_provider.label}.';
     });
+  }
+
+  void _resetTest() {
+    if (_test != _Test.idle) setState(() => _test = _Test.idle);
   }
 
   @override
@@ -53,31 +123,85 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          Text('Import server', style: theme.textTheme.titleMedium),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _controller,
-            keyboardType: TextInputType.url,
-            autocorrect: false,
-            decoration: InputDecoration(labelText: 'Server URL', errorText: _urlError),
-            onSubmitted: (_) => _save(),
-            onChanged: (_) => setState(() => _test = _Test.idle),
-          ),
-          const SizedBox(height: 8),
+          Text('AI provider', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 4),
           Text(
-            'Over USB, run "adb reverse tcp:8000 tcp:8000" on your computer and keep '
-            'http://localhost:8000. Servers on other hosts need https:// in release builds.',
+            'Pages with recipe data import without AI. For other pages (and videos, coming soon) '
+            'SousBro uses your own API key. A free Gemini key is enough.',
             style: theme.textTheme.bodySmall,
           ),
+          const SizedBox(height: 12),
+          SegmentedButton<AiProvider>(
+            segments: [for (final p in AiProvider.values) ButtonSegment(value: p, label: Text(p.label))],
+            selected: {_provider},
+            onSelectionChanged: (sel) => _switchTo(sel.first),
+          ),
           const SizedBox(height: 16),
+          if (_provider.baseUrl == null) ...[
+            TextField(
+              controller: _baseUrl,
+              keyboardType: TextInputType.url,
+              autocorrect: false,
+              decoration: InputDecoration(
+                labelText: 'Base URL',
+                hintText: 'https://api.example.com/v1',
+                errorText: _baseUrlError,
+              ),
+              onChanged: (_) => _resetTest(),
+            ),
+            const SizedBox(height: 12),
+          ] else ...[
+            Text('Base URL', style: theme.textTheme.labelMedium),
+            const SizedBox(height: 2),
+            SelectableText(_provider.baseUrl!, style: theme.textTheme.bodySmall),
+            const SizedBox(height: 12),
+          ],
+          TextField(
+            controller: _model,
+            autocorrect: false,
+            decoration: InputDecoration(labelText: 'Model', helperText: _provider.modelHint, helperMaxLines: 2, errorText: _modelError),
+            onChanged: (_) => _resetTest(),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _key,
+            enabled: !_loadingKey,
+            obscureText: !_showKey,
+            autocorrect: false,
+            enableSuggestions: false,
+            enableIMEPersonalizedLearning: false,
+            decoration: InputDecoration(
+              labelText: 'API key',
+              helperText: 'Stored encrypted on this device, sent only to ${_provider.label}.',
+              suffixIcon: IconButton(
+                tooltip: _showKey ? 'Hide key' : 'Show key',
+                icon: Icon(_showKey ? Icons.visibility_off : Icons.visibility),
+                onPressed: () => setState(() => _showKey = !_showKey),
+              ),
+            ),
+            onChanged: (_) => _resetTest(),
+          ),
+          if (_provider == AiProvider.gemini)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                onPressed: () => launchUrl(Uri.parse(freeKeyUrl), mode: LaunchMode.externalApplication),
+                icon: const Icon(Icons.open_in_new, size: 18),
+                label: const Text('Get a free key at aistudio.google.com'),
+              ),
+            ),
+          const SizedBox(height: 12),
           Row(
             children: [
-              FilledButton.icon(
-                onPressed: _test == _Test.running ? null : _testConnection,
+              FilledButton(onPressed: _save, child: const Text('Save')),
+              const SizedBox(width: 12),
+              OutlinedButton.icon(
+                onPressed: _test == _Test.running ? null : _testKey,
                 icon: _test == _Test.running
                     ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(Icons.wifi_tethering),
-                label: const Text('Test connection'),
+                label: const Text('Test'),
               ),
             ],
           ),
