@@ -1,54 +1,59 @@
 # SousBro
 
-SousBro is a free, open-source recipe saver. Share a link (Instagram reel, TikTok, YouTube, a food blog), a photo or some text, and SousBro turns it into a clean, structured recipe. You can then organize it, scale it, cook from it, plan meals and build grocery lists.
+SousBro is a free, open-source recipe saver for Android. Share a link (a food blog, and soon Instagram reels, TikTok and YouTube), a photo or some text, and SousBro turns it into a clean, structured recipe. You can then organize it, scale it, cook from it, plan meals and build grocery lists.
 
 It's an open alternative to RecipeBro, with three key differences:
-- **No import limits.** It's self-hosted, or you bring your own AI key.
-- **Local AI option.** Ollama, faster-whisper and OCR work with zero cloud.
-- **Android-first, offline-first, open formats.** No lock-in.
+- **No import limits.** Everything runs on the phone. AI steps use your own API key (a free Gemini key is enough).
+- **No server, no account.** There is no SousBro backend. The phone fetches pages and calls the AI provider directly, and that's all.
+- **Android-first, offline-first, open formats.** Your recipes live in a local database on your device. No lock-in.
 
-## Repo layout (monorepo)
+## Architecture
+
+- **Standalone Flutter app.** There is no server and no server mode. Don't add one, and don't add code paths that assume one.
+- **Everything happens on the device:** fetching pages, parsing schema.org data, ingredient parsing, AI extraction and storage.
+- **Bring your own key.** The user picks an OpenAI-compatible provider (Gemini, OpenRouter or a custom base URL) and enters their own API key. The key lives in `flutter_secure_storage` only, never in `shared_preferences`, logs, error details or exports.
+- **Network:** HTTPS only, and only to the chosen AI provider and to the recipe sites the user shares. No cleartext, no analytics, no other hosts.
+- **Works without a key:** pages with schema.org recipe data import with no AI at all. Steps that need AI (LLM fallback, video) tell the user to add a free key in Settings.
+
+## Repo layout
 
 ```
 sousbro/
-├── app/                 # Flutter client (Android first, then iOS/desktop/web)
-├── server/              # Python: import service + optional sync API
-│   ├── sousbro/
-│   │   ├── api/         # FastAPI routers
-│   │   ├── importers/   # web.py, video.py, image.py, text.py
-│   │   ├── llm/         # provider abstraction (OpenAI-compatible)
-│   │   ├── schema/      # Pydantic models: Recipe, Ingredient, Step
-│   │   ├── postprocess/ # ingredient parsing, units, nutrition, cover image
-│   │   ├── sync/        # sync endpoints + models
-│   │   └── worker.py    # background jobs
-│   └── tests/
-│       └── fixtures/    # saved HTML, captions, transcripts, images
-├── branding/            # official logo + icons (Buddy Toque) — see Branding
-├── deploy/              # docker-compose.yml, .env.example
-├── docs/
+├── app/                      # the Flutter app (Android first, then iOS/desktop)
+│   ├── lib/
+│   │   ├── data/             # Recipe model, drift DB
+│   │   ├── import/           # on-device import pipeline
+│   │   │   ├── import_service.dart   # routes a link, emits ImportState stream
+│   │   │   ├── web.dart              # fetch + schema.org JSON-LD/microdata mapping
+│   │   │   ├── main_text.dart        # readable-text extraction for the LLM
+│   │   │   ├── ingredients.dart      # deterministic ingredient parser
+│   │   │   ├── share_url.dart        # clean share links, detect video links
+│   │   │   └── llm/                  # OpenAI-compatible client, prompts, extraction
+│   │   ├── settings/         # AI provider settings + secure key store
+│   │   ├── share/            # share-sheet entry point
+│   │   ├── theme/            # brand tokens
+│   │   └── ui/               # screens
+│   └── test/
+│       └── fixtures/         # saved HTML, golden JSON, ingredient_cases.json
+├── legacy/                   # old Python server, reference for the Dart port only (see legacy/README.md)
+├── branding/                 # official logo + icons (Buddy Toque), see Branding
+├── docs/                     # BACKLOG.md and other docs
 └── CLAUDE.md
 ```
 
 ## Stack
 
-**Client (`app/`)**
 - Flutter (stable channel), Dart 3, null-safety
 - State: Riverpod
 - Local DB: drift (SQLite) with FTS5 for search. The device DB is the source of truth.
-- HTTP: dio
+- HTTP: dio (pages and AI provider)
+- HTML parsing: `html`
+- Secrets: `flutter_secure_storage` (API keys). Non-secret settings (provider, model): `shared_preferences`.
 - Share intent: receive_sharing_intent (URLs, text, images)
 - Screen wake for cook mode: wakelock_plus
 - Home-screen widget: home_widget
-
-**Server (`server/`)**
-- Python 3.12, FastAPI, Pydantic v2
-- Jobs: RQ + Redis. Keep it simple and don't use Celery unless it's needed.
-- DB: SQLite for single-user, Postgres for households, via SQLAlchemy 2 + Alembic
-- Web import: httpx → `recipe-scrapers` (`scrape_html`) → LLM fallback on the cleaned main text
-- Video import: `yt-dlp` (video, caption, comments where possible) → caption check → `faster-whisper` transcript + `ffmpeg` frames → LLM
-- Image import: vision LLM, or Tesseract/PaddleOCR + text LLM in offline mode
-- LLM: any OpenAI-compatible endpoint (Ollama, OpenRouter, Gemini, OpenAI), set by env vars
-- Lint/format: ruff. Types: mypy (strict on `schema/` and `llm/`). Tests: pytest.
+- Video (next slice): youtubedl-android for media, Gemini for audio understanding
+- Lint: `flutter analyze` (flutter_lints). Tests: `flutter test` with mocktail and mocked dio.
 
 ## Branding (use these assets, never redraw)
 
@@ -64,9 +69,10 @@ The official logo is **Buddy Toque**: a smiling chef hat on a tomato rounded squ
 - Never redraw, recolour, stretch or invent logos or icons. If an asset is missing, ask me instead of making one.
 - Small text in Tomato on Cream or white fails contrast. Use Charcoal for body text and Tomato only for large text, buttons and accents.
 
-## Core data model (shared contract)
 
-The Recipe JSON is the contract between server and app. Keep it compatible with schema.org `Recipe` where possible.
+## Core data model
+
+The Recipe JSON is the app's import, export and backup format (`app/lib/data/recipe.dart`). Keep it compatible with schema.org `Recipe` where possible.
 
 ```
 Recipe {
@@ -84,75 +90,66 @@ Recipe {
 - Ranges use `quantity_max`: "2-3 cloves garlic" is `quantity: 2, quantity_max: 3, unit: "clove"`.
 - Units are canonical names: metric (`g`, `ml`, ...), US (`cup`, `tbsp`, `oz`, ...) and Indian kitchen measures (`katori`, `pinch`, ...).
 - Every import must store `source_url` and the creator handle when known. Never drop attribution.
+- `extraction_method` (`schema` | `llm` | `video`) is stored with the recipe. `llm` and `video` mean the app shows a "check this import" hint.
 
-`POST /import` queues a job and returns 202 `{ job_id }`. `GET /jobs/{id}` returns
-`{ job_id, status: "queued"|"running"|"done"|"failed", progress?, result?, error?: { code, detail } }`.
-Jobs time out after 5 min and results expire after 24h. `POST /import?sync=true` runs inline and returns the result with HTTP 200.
+## Import pipeline (on device)
 
-Import results (the job's `result`, or the `sync=true` body) have a `status`:
+`ImportService.start(url)` returns an `ImportRun` with a stream of `ImportState`s (starting, in progress with a stage, succeeded, failed, cancelled). The share sheet and the paste flow both render that stream. Cancel really stops the work.
 
-```
-{ status: "ok", recipe: Recipe, extraction_method: "schema" | "llm" | "video" }
-{ status: "needs_llm_fallback", source_url, reason }
-{ status: "blocked", source_url, http_status?, reason }
-```
+An import ends in one of four results:
 
-- `extraction_method: "llm"` or `"video"` means the app shows a "check this import" hint.
-- `blocked` means the site refused the server. The app can fetch the page itself and resend `{ url, html }`.
-- Errors: 400 invalid URL, 403 robots.txt disallows, 413 HTML too large, 500 import error (e.g. an unknown yt-dlp failure, with its detail), 502 network error or timeout, 503 Redis down. A failed job reports the same codes in `error.code`. Login, private, age and audience restrictions on videos are a `blocked` result, not an error.
+- **ok:** a Recipe plus `extraction_method`.
+- **needs_ai_key:** the page has no recipe data (or it's a video) and no API key is set. The app says "Add a free API key in Settings" and links to aistudio.google.com.
+- **blocked:** the site refused the phone (HTTP 401/402/403/429, a bot-protection challenge or a bot-wall page). Say so honestly. Never retry with tricks.
+- **failed:** with a reason: invalid link, site unreachable or timed out, HTTP error, not an HTML page, page too large (5 MB cap), no recipe found, or an AI error (with the provider's message).
 
-## Import pipeline rules
+Rules:
 
-1. Route by input type: web URL, social video URL, image, or text.
-2. Try the cheapest path first: structured data before LLM, and caption before transcription.
-3. The LLM must return strict JSON matching the Pydantic schema. Validate it, retry once with the validation error, then fail cleanly.
-4. Imports are async jobs. The API returns a job id right away, and the app polls for the result or gets it pushed.
-5. Every import ends on an editable review screen in the app. Never auto-save without letting the user fix it.
-6. yt-dlp breaks often. Pin its version in one place, make it easy to upgrade, and always fall back to caption-only or manual paste.
-7. Instagram needs user-supplied cookies (`cookies.txt`). Never hardcode credentials or commit cookies.
+1. Route by input type: web URL, social video URL, image, or text. Clean share links first (strip tracking params like `utm_*`, `igsh`, `si`, `fbclid`).
+2. Try the cheapest path first: schema.org data (JSON-LD, then microdata) before the LLM, and caption before transcription.
+3. The LLM must return strict JSON matching the draft shape. Validate it, retry once with the validation error, then fail cleanly. Page text goes between injection-safe delimiters, and ingredient lines must be found in the page text (grounding check). The LLM only copies ingredient lines: quantities and units always come from `ingredients.dart`.
+4. Prompts live in `lib/import/llm/prompts.dart`. Change them deliberately and bump `promptVersion`.
+5. Every import ends on an editable review screen in the app. Never auto-save without letting the user fix it. (The review screen is not built yet; see docs/BACKLOG.md.)
+6. Video import (next slice) uses youtubedl-android. It breaks often, so pin its version in one place, make it easy to upgrade, and always fall back to caption-only or manual paste.
+7. Instagram needs the user's own login (a WebView sign-in, later). Never hardcode credentials or commit cookies.
 
-## Sync (Phase 2)
+## Sync (Phase 2, optional)
 
-- Offline-first: the app writes locally first, keeps a change log, and pushes when online.
+- Offline-first: the app writes locally first, keeps a change log, and syncs when online.
 - Use `updated_at` and `deleted_at` tombstones, with last-write-wins per record to start.
-- The server is optional. The app must work fully with just the import service, or with none at all (manual entry).
+- There is no SousBro server. Sync, when it comes, goes through storage the user already owns (for example a file in their own cloud drive or a WebDAV folder). It must stay optional: the app works fully on its own.
 
 ## Roadmap (current phase first)
 
-- **Phase 0 – Import service:** web, video, image and text importers; LLM provider config; JSON output; optional push to Mealie; an accuracy test set of about 50 real links.
-- **Phase 1 – MVP app:** share-sheet import, review/edit, recipe view, cookbooks, tags, search, scaler, metric/US toggle, cook mode with timers, offline storage.
-- **Phase 2 – Plan and sync:** meal planner, merged grocery list (by aisle or recipe), sync server, household sharing, widget.
-- **Phase 3 – Polish:** iOS and desktop builds, translation on import, nutrition, "Ask AI" recipe edits, Mealie/Tandoor/Paprika import and export, F-Droid release, fully local mode.
+- **Phase 0 – On-device import (now):** web importer, ingredient parser and LLM fallback ported to Dart; AI provider settings with your own key. Next: video import (youtubedl-android + Gemini audio), Instagram login WebView, image and text import.
+- **Phase 1 – MVP app:** review/edit screen, recipe view, cookbooks, tags, search, scaler, metric/US toggle, cook mode with timers.
+- **Phase 2 – Plan and sync:** meal planner, merged grocery list (by aisle or recipe), optional sync via user-owned storage, household sharing, widget.
+- **Phase 3 – Polish:** iOS and desktop builds, translation on import, nutrition, "Ask AI" recipe edits, Mealie/Tandoor/Paprika import and export, F-Droid release, fully local AI mode.
 
 Don't build features from later phases unless asked.
 
 ## Commands
 
 ```bash
-# server
-cd server && uv sync               # install deps
-uv run uvicorn sousbro.api.main:app --reload
-uv run python -m sousbro.worker    # background jobs (needs redis)
-uv run pytest                      # tests
-uv run ruff check . && uv run ruff format .
-
-# app
-cd app && flutter pub get
+cd app
+flutter pub get
 dart run build_runner build --delete-conflicting-outputs   # drift/riverpod codegen
 flutter run
 flutter test
 flutter analyze
 
-# full stack
-cd deploy && docker compose up -d --build
+# split arm64 debug APK for manual install
+flutter build apk --debug --split-per-abi --target-platform android-arm64
+# -> build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
+adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
 ```
 
 ## Conventions
 
 - Small, focused changes. One feature or fix per commit, using Conventional Commits (`feat:`, `fix:`, `chore:`).
-- Write or update tests with every importer change. Use saved fixtures in `tests/fixtures/` and never hit live sites in tests.
-- No secrets in code. Config comes from env vars, and `deploy/.env.example` documents every one.
-- Keep the server stateless apart from the DB and Redis. Temp media lives in a tmp dir that is cleaned up after every job.
+- Write or update tests with every importer change. Use saved fixtures in `app/test/fixtures/` and mocked dio, and never hit live sites in tests.
+- No secrets in code. API keys come from the user at runtime and live only in `flutter_secure_storage`.
+- Keep imports self-contained. Temp media lives in the app's cache dir and is deleted after every import.
 - Don't leave stray `.bak`, temp or scratch files in the repo. Clean them up before finishing a task.
 - Prefer boring, well-maintained libraries. Ask before adding a new dependency.
 - License: MIT (decision pending; AGPL-3.0 is still under consideration).
@@ -167,6 +164,6 @@ cd deploy && docker compose up -d --build
 
 ## Legal and ethics guardrails
 
-- Self-hosted, personal use is the default. Don't build a public feed or recipe-sharing network out of imported content.
+- Personal, on-device use is the default. Don't build a public feed or recipe-sharing network out of imported content.
 - Always show the source link and creator on the recipe page.
-- Respect robots.txt and rate-limit web fetches. Never try to bypass bot protection or paywalls.
+- Fetches only happen when the user asks, one page at a time, like a browser. No background crawling, and never bypass bot protection or paywalls.

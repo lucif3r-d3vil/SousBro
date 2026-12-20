@@ -2,119 +2,61 @@
   <img src="branding/svg/lockup-horizontal.svg" alt="SousBro" width="420">
 </p>
 
-**SousBro** is a free, open-source recipe saver. Share a link, a photo or some text, and SousBro turns it into a clean, structured recipe you can organize, scale and cook from.
+**SousBro** is a free, open-source recipe saver for Android. Share a recipe link with it and SousBro turns the page into a clean, structured recipe you can organize, scale and cook from.
 
-- **No import limits:** self-host it or bring your own AI key.
-- **Local AI option:** Ollama, faster-whisper and OCR with zero cloud.
-- **Android-first, offline-first, open formats:** no lock-in.
+- **No import limits:** everything runs on your phone. AI steps use your own API key (a free Gemini key is enough).
+- **No server, no account:** the app fetches pages and talks to your AI provider directly. Nothing goes through a SousBro backend, because there isn't one.
+- **Android-first, offline-first, open formats:** your recipes live in a local database on your device. No lock-in.
 
-> **Status:** early development (Phase 0: import service). Web and video (YouTube, Instagram, TikTok, Facebook) import work today.
+> **Status:** early development. Web recipe import works on the device today. Video import (YouTube, Instagram, TikTok) is next.
+
+## How import works
+
+1. Share a link to SousBro (or paste it in the app). Tracking parameters are stripped first.
+2. The phone fetches the page over HTTPS, the way a browser would.
+3. If the page has schema.org recipe data (most food blogs do), SousBro maps it directly. **No AI and no key needed.**
+4. If it doesn't, SousBro sends the page's main text to the AI provider you chose, with your key. The AI only copies ingredient lines from the page. Quantities and units come from SousBro's own deterministic parser, and lines that aren't in the page are rejected. These imports get a "check this import" hint.
+5. If a site blocks the request (a login, a paywall or bot protection), SousBro tells you so. It never tries to get around it.
+
+## AI settings (bring your own key)
+
+In **Settings → AI provider**, pick one:
+
+| Provider | Base URL | Model |
+|---|---|---|
+| Gemini (default) | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-3.5-flash-lite` |
+| OpenRouter | `https://openrouter.ai/api/v1` | required. Pick one at openrouter.ai/models (models ending in `:free` cost nothing) |
+| Custom | any OpenAI-compatible HTTPS endpoint | required |
+
+Get a free Gemini key at [aistudio.google.com](https://aistudio.google.com/apikey). Keys are stored per provider in Android's encrypted storage (`flutter_secure_storage`) and only ever sent to that provider. **Test** checks the key by listing the provider's models.
+
+## Build
+
+Needs the Flutter stable SDK and the Android SDK.
+
+```bash
+cd app
+flutter pub get
+flutter test
+flutter analyze
+
+# split arm64 debug APK for manual install
+flutter build apk --debug --split-per-abi --target-platform android-arm64
+adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
+```
 
 ## Repo layout
 
 | Folder | What |
 |---|---|
-| `server/` | Python import service (FastAPI) |
-| `app/` | Flutter client (coming in Phase 1) |
-| `deploy/` | Docker Compose and env config |
-| `docs/` | Documentation |
+| `app/` | The Flutter app |
+| `legacy/` | The old Python import server, kept only as reference for the Dart port. It will be deleted. |
 | `branding/` | Official logo and icons |
-
-## Quick start (server)
-
-With Docker (API + worker + Redis):
-
-```bash
-cd deploy
-cp .env.example .env    # fill in the LLM settings; video import needs them
-docker compose up -d --build
-```
-
-Or locally, for development (needs a Redis on `localhost:6379` for the job queue):
-
-```bash
-cd server
-uv sync
-uv run uvicorn sousbro.api.main:app --reload
-uv run python -m sousbro.worker      # in a second terminal
-```
-
-### Import API
-
-Imports run as background jobs. `POST /import` returns **202** with a job id right away:
-
-```bash
-curl -X POST localhost:8000/import \
-  -H 'content-type: application/json' \
-  -d '{"url": "https://www.loveandlemons.com/hummus-recipe/"}'
-# {"job_id": "8c0f..."}
-
-curl localhost:8000/jobs/8c0f...
-# {"job_id": "8c0f...", "status": "done", "progress": "done", "result": {...}, "error": null}
-```
-
-- `status` is `queued`, `running`, `done` or `failed`. `progress` is a short human-readable step ("downloading audio", "transcribing audio"...).
-- Jobs time out after 5 minutes. Results expire after 24 hours (then `GET /jobs/{id}` is 404).
-- A `failed` job has `error: {code, detail}`, where `code` means the same as the HTTP errors below.
-- `POST /import?sync=true` skips the queue, runs the import inline and returns the result itself with HTTP 200 (handy for curl and tests; no Redis needed).
-
-The import result (`result`, or the `sync=true` body) always has a `status`:
-
-- `ok`: `{"status": "ok", "recipe": {...}, "extraction_method": "schema" | "llm" | "video"}`
-- `needs_llm_fallback`: no recipe could be extracted automatically (no structured data and no LLM, video too long, etc.). `reason` says why.
-- `blocked`: the site refused the server (401/402/403/429, a bot wall, or a video that needs a login). For web pages the client can fetch the page itself and send `{"url": ..., "html": ...}`; then the server skips the fetch and only maps the HTML (max 5 MB).
-
-Errors: 400 invalid URL, 403 robots.txt disallows, 413 HTML too large, 502 network error or timeout, 503 job queue (Redis) unavailable.
-
-Recipes come from schema.org data when the page has it (`"extraction_method": "schema"`). Otherwise, if an LLM is configured, the page's main text is sent to it (`"extraction_method": "llm"`; the app shows a "check this import" hint). The LLM only copies ingredient lines; quantities and units come from SousBro's own deterministic parser, and lines that aren't in the page are rejected.
-
-### Video import
-
-YouTube (incl. Shorts), Instagram reels/posts, TikTok and Facebook video links go to the video importer (`"extraction_method": "video"`, also shown with the "check this import" hint). It needs the LLM settings below.
-
-1. yt-dlp reads the metadata: title, caption, uploader, thumbnail. Nothing is downloaded yet.
-2. If the caption already lists the ingredients (3+ lines with quantities or units), only the caption goes to the LLM.
-3. Otherwise the audio is downloaded into a temp dir (deleted after the job), transcribed with faster-whisper on CPU, and caption + transcript go to the LLM. If download or transcription fails, SousBro falls back to the caption alone.
-
-| Variable | Default | |
-|---|---|---|
-| `SOUSBRO_WHISPER_MODEL` | `small` | `tiny`/`base`/`small`/`medium`; downloaded on first use |
-| `SOUSBRO_MAX_VIDEO_MIN` | `15` | longer videos are refused unless the caption lists the ingredients |
-| `SOUSBRO_YTDLP_COOKIES` | | path to a `cookies.txt`, needed for most Instagram videos |
-
-Instagram usually requires a login. Without cookies those imports return `blocked`, with a reason that explains the cookies option. Export `cookies.txt` from a browser where you are logged in and set `SOUSBRO_YTDLP_COOKIES` (in Docker, see the commented volume in `deploy/docker-compose.yml`). The file is a login session: keep it private, never commit it (`.gitignore` already excludes `cookies.txt`).
-
-### Upgrading yt-dlp
-
-Platforms change often and break yt-dlp, so its version is pinned in exactly one place: `server/pyproject.toml`. When video imports start failing:
-
-```bash
-cd server
-uv add 'yt-dlp==<new version>'   # bump the pin (see https://github.com/yt-dlp/yt-dlp/releases)
-uv run pytest                    # tests use saved metadata, no network
-cd ../deploy && docker compose up -d --build   # rebuild api + worker
-```
-
-## Security
-
-`/import` and `/jobs` have **no authentication yet**. Run SousBro only on a trusted LAN, or behind a reverse proxy that adds auth. The default compose file publishes the API on `127.0.0.1` only; change the `ports` line to expose it to your network. Real auth comes with the sync server (Phase 2).
-
-## LLM fallback (optional)
-
-Any OpenAI-compatible API works: Ollama, OpenRouter, Gemini or OpenAI. Set these env vars (see `deploy/.env.example`):
-
-| Variable | Example | |
-|---|---|---|
-| `SOUSBRO_LLM_BASE_URL` | `http://localhost:11434/v1` | required to enable |
-| `SOUSBRO_LLM_MODEL` | `qwen2.5:7b` | required to enable |
-| `SOUSBRO_LLM_API_KEY` | | optional for Ollama |
-| `SOUSBRO_LLM_TIMEOUT` | `60` | seconds |
-
-Without them, SousBro works as before and returns `needs_llm_fallback` for pages without structured data and for all videos.
+| `docs/` | Backlog and docs |
 
 ## Data model
 
-The Recipe JSON is the contract between server and app (close to schema.org `Recipe`):
+Recipes are stored and exported as JSON close to schema.org `Recipe`:
 
 ```
 Recipe {
@@ -132,18 +74,9 @@ Recipe {
 - Ranges use `quantity_max`: "2-3 cloves garlic" is `quantity: 2, quantity_max: 3, unit: "clove"`.
 - Units are canonical names: metric (`g`, `ml`, ...), US (`cup`, `tbsp`, `oz`, ...) and Indian kitchen measures (`katori`, `pinch`, ...).
 
-## Development
-
-```bash
-cd server
-uv run pytest
-uv run ruff check . && uv run ruff format .
-uv run mypy sousbro tests
-```
-
 ## Ethics
 
-SousBro is meant for self-hosted, personal use. It respects robots.txt, rate-limits fetches, never bypasses bot protection or paywalls, and always keeps the source link and creator.
+SousBro is for personal use. It fetches a page only when you ask, one at a time, like a browser. It never crawls in the background, never bypasses bot protection or paywalls, and always keeps the source link and creator.
 
 ## License
 
