@@ -1,0 +1,13 @@
+# Normalise line endings; keep binaries untouched.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.png binary
+*.jpg binary
+*.ico binary
+*.ttf binary
+*.jar binary
+
+# Keep generated and fixture files out of language stats and collapsed in diffs.
+app/test/fixtures/** linguist-vendored
+app/test/fixtures/golden/** linguist-generated
+*.g.dart linguist-generated

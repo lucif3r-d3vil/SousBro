@@ -1,0 +1,54 @@
+name: Import failed
+description: A recipe link didn't import, or imported wrong.
+title: "Import failed: "
+labels: ["import"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks! **Never paste your API key** here. If the link has personal bits in it, remove them.
+  - type: input
+    id: link
+    attributes:
+      label: Link
+      description: The recipe or video link you shared.
+      placeholder: https://...
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What happened?
+      options:
+        - It failed with an error
+        - It imported, but the recipe is wrong or incomplete
+        - It never finished
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Message and Details
+      description: The message on the error screen, and the text under "Details" (tap it to expand).
+      render: text
+  - type: dropdown
+    id: provider
+    attributes:
+      label: AI provider
+      options:
+        - None (no key set)
+        - Gemini
+        - OpenRouter
+        - Custom
+  - type: input
+    id: version
+    attributes:
+      label: App version and Android version
+      placeholder: SousBro 0.1.0, Android 15
+  - type: checkboxes
+    id: no-key
+    attributes:
+      label: Privacy
+      options:
+        - label: This report contains no API key or other secret.
+          required: true
