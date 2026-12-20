@@ -121,10 +121,14 @@ class SecureApiKeyStore implements ApiKeyStore {
 
 /// Everything an AI call needs. Built per import; holds the key only in memory.
 class AiConfig {
-  const AiConfig({required this.baseUrl, required this.model, required this.apiKey});
+  const AiConfig({required this.baseUrl, required this.model, required this.apiKey, this.provider = AiProvider.custom});
   final String baseUrl;
   final String model;
   final String apiKey;
+  final AiProvider provider;
+
+  /// Gemini also has a native API that takes video audio and YouTube links.
+  bool get isGemini => provider == AiProvider.gemini;
 
   @override
   String toString() => 'AiConfig($baseUrl, $model)'; // never print the key
@@ -136,7 +140,7 @@ Future<AiConfig?> loadAiConfig(AiSettingsStore settings, ApiKeyStore keys) async
   if (s.problem != null) return null;
   final key = await keys.read(s.provider);
   if (key == null) return null;
-  return AiConfig(baseUrl: normalizeBaseUrl(s.baseUrl), model: s.model.trim(), apiKey: key);
+  return AiConfig(baseUrl: normalizeBaseUrl(s.baseUrl), model: s.model.trim(), apiKey: key, provider: s.provider);
 }
 
 /// GET {base}/models with the key. Null when it works, else a message for people.
