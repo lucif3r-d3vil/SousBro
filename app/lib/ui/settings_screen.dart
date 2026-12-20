@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../providers.dart';
+import '../import/video/video_bridge.dart';
 import '../settings/ai_settings.dart';
 import '../theme/brand.dart';
 
@@ -126,7 +127,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           Text('AI provider', style: theme.textTheme.titleMedium),
           const SizedBox(height: 4),
           Text(
-            'Pages with recipe data import without AI. For other pages (and videos, coming soon) '
+            'Pages with recipe data import without AI. For other pages and for videos, '
             'SousBro uses your own API key. A free Gemini key is enough.',
             style: theme.textTheme.bodySmall,
           ),
@@ -219,6 +220,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ],
             ),
           ],
+          const SizedBox(height: 16),
+          Text(
+            'Video imports may send the video\'s audio or link to your AI provider (Google for Gemini) '
+            'to read the recipe.',
+            style: theme.textTheme.bodySmall,
+          ),
+          const Divider(height: 48),
+          const _VideoEngineSection(),
           const Divider(height: 48),
           ListTile(
             contentPadding: EdgeInsets.zero,
@@ -228,6 +237,78 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// yt-dlp updates: the auto-update toggle and a manual "Update video engine" button.
+class _VideoEngineSection extends ConsumerStatefulWidget {
+  const _VideoEngineSection();
+
+  @override
+  ConsumerState<_VideoEngineSection> createState() => _VideoEngineSectionState();
+}
+
+class _VideoEngineSectionState extends ConsumerState<_VideoEngineSection> {
+  late bool _auto = ref.read(videoEngineSettingsProvider).autoUpdate;
+  bool _updating = false;
+  String? _status;
+
+  Future<void> _update() async {
+    setState(() {
+      _updating = true;
+      _status = 'Updating… (the first time also prepares the engine)';
+    });
+    String status;
+    try {
+      final r = await ref.read(videoEngineProvider).updateNow();
+      final v = r.version == null ? '' : ' (yt-dlp ${r.version})';
+      status = r.updated ? 'Updated$v.' : 'Already up to date$v.';
+    } on VideoBridgeError {
+      status = "Couldn't update. Check your connection and try again.";
+    } on Object {
+      status = "Couldn't update the video engine.";
+    }
+    if (!mounted) return;
+    setState(() {
+      _updating = false;
+      _status = status;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Video engine', style: theme.textTheme.titleMedium),
+        const SizedBox(height: 4),
+        Text(
+          'Video links are read with yt-dlp, which needs updates when sites change. '
+          'Updates download from github.com.',
+          style: theme.textTheme.bodySmall,
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Auto-update video engine'),
+          subtitle: const Text('Checks once a week, when you import a video'),
+          value: _auto,
+          onChanged: (on) {
+            setState(() => _auto = on);
+            ref.read(videoEngineSettingsProvider).setAutoUpdate(on);
+          },
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Update video engine'),
+          subtitle: _status == null ? null : Text(_status!),
+          trailing: _updating
+              ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.system_update_alt),
+          onTap: _updating ? null : _update,
+        ),
+      ],
     );
   }
 }

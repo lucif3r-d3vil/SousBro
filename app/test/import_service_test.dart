@@ -78,10 +78,10 @@ void main() {
     'https://www.instagram.com/reel/C0dEreel/',
     'https://www.tiktok.com/@cook/video/7312345678901234567',
   ]) {
-    test('video link $url: coming in the next update, nothing fetched', () async {
+    test('video link $url: never fetched as a web page', () async {
       final (svc, adapter) = service({});
       final last = (await states(svc.start(url))).last as ImportFailed;
-      expect((last.kind, last.message), (ImportFailure.videoNotYet, 'Video import coming in the next update.'));
+      expect(last.kind, ImportFailure.videoUnavailable); // no video engine in this test service
       expect(adapter.requests, isEmpty);
     });
   }

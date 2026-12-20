@@ -1,0 +1,138 @@
+package dev.sousbro.app
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLException
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.util.concurrent.Executors
+
+/**
+ * Platform channel for video import (lib/import/video/video_bridge.dart).
+ *
+ * Wraps youtubedl-android: yt-dlp metadata, the smallest audio download (no ffmpeg) and yt-dlp
+ * self-updates. Every download goes into cacheDir/video/<processId>/, which Dart deletes with
+ * `cleanup` after each import (and this side deletes on failure). yt-dlp errors are passed to
+ * Dart as-is (code "ytdlp") so the classifier there decides blocked/network/failed.
+ */
+class VideoBridge private constructor(private val appContext: Context) : MethodChannel.MethodCallHandler {
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "isReady" -> result.success(ready)
+            "ensureReady" -> work(result) { ensureReady(); YoutubeDL.version(appContext) }
+            "getInfo" -> work(result) { getInfo(call.arg("url"), call.arg("processId")) }
+            "downloadAudio" -> work(result) {
+                downloadAudio(call.arg("url"), call.arg("processId"), call.argument<Number>("maxBytes")!!.toLong())
+            }
+            "cancel" -> result.success(YoutubeDL.destroyProcessById(call.arg("processId")))
+            "cleanup" -> work(result) { File(videoCacheDir(), safeId(call.arg("processId"))).deleteRecursively() }
+            "version" -> work(result) { ensureReady(); YoutubeDL.version(appContext) }
+            "update" -> work(result) {
+                ensureReady()
+                val channel = when (call.argument<String>("channel")) {
+                    "nightly" -> YoutubeDL.UpdateChannel.NIGHTLY
+                    else -> YoutubeDL.UpdateChannel.STABLE
+                }
+                val status = YoutubeDL.updateYoutubeDL(appContext, channel)
+                mapOf(
+                    "updated" to (status == YoutubeDL.UpdateStatus.DONE),
+                    "version" to YoutubeDL.version(appContext),
+                )
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    /** First call unpacks the bundled Python (a few seconds). Clears leftover downloads too. */
+    private fun ensureReady() {
+        synchronized(lock) {
+            if (ready) return
+            YoutubeDL.getInstance().init(appContext)
+            videoCacheDir().deleteRecursively()
+            ready = true
+        }
+    }
+
+    /** Metadata only, as yt-dlp's raw JSON (title, description, uploader_id, thumbnail, duration...). */
+    private fun getInfo(url: String, processId: String): String {
+        ensureReady()
+        val request = baseRequest(url)
+            .addOption("--dump-single-json")
+            .addOption("--skip-download")
+        return YoutubeDL.getInstance().execute(request, processId, null).out
+    }
+
+    /**
+     * The smallest single file with audio: audio-only when offered, else the smallest muxed file.
+     * No merging and no post-processing, so no ffmpeg. Returns the file's absolute path.
+     */
+    private fun downloadAudio(url: String, processId: String, maxBytes: Long): String {
+        ensureReady()
+        val dir = File(videoCacheDir(), safeId(processId))
+        dir.deleteRecursively()
+        dir.mkdirs()
+        try {
+            val request = baseRequest(url)
+                .addOption("-f", "ba/b")
+                .addOption("-S", "+size,+br")
+                .addOption("--max-filesize", maxBytes)
+                .addOption("--no-part")
+                .addOption("--force-overwrites")
+                .addOption("-o", File(dir, "audio.%(ext)s").absolutePath)
+            YoutubeDL.getInstance().execute(request, processId, null)
+            val file = dir.listFiles()?.filter { it.isFile && it.length() > 0 }?.maxByOrNull { it.length() }
+                ?: throw YoutubeDLException("download produced no file (over the size limit or unavailable)")
+            return file.absolutePath
+        } catch (e: Throwable) {
+            dir.deleteRecursively()
+            throw e
+        }
+    }
+
+    private fun baseRequest(url: String) = YoutubeDLRequest(url)
+        .addOption("--no-playlist")
+        .addOption("--no-warnings")
+        .addOption("--socket-timeout", 30)
+
+    private fun videoCacheDir() = File(appContext.cacheDir, "video")
+
+    /** Process ids come from Dart; keep them usable as a single path segment. */
+    private fun safeId(id: String) = id.replace(Regex("[^A-Za-z0-9_-]"), "_")
+
+    private fun <T> work(result: MethodChannel.Result, block: () -> T) {
+        executor.execute {
+            try {
+                val value = block()
+                main.post { result.success(value) }
+            } catch (e: YoutubeDL.CanceledException) {
+                main.post { result.error("cancelled", "cancelled", null) }
+            } catch (e: YoutubeDLException) {
+                main.post { result.error("ytdlp", e.message ?: e.toString(), null) }
+            } catch (e: Throwable) {
+                main.post { result.error("error", e.message ?: e.toString(), null) }
+            }
+        }
+    }
+
+    private fun MethodCall.arg(name: String): String = argument<String>(name)!!
+
+    companion object {
+        const val CHANNEL = "dev.sousbro.app/video"
+        private val executor = Executors.newCachedThreadPool()
+        private val lock = Any()
+        @Volatile private var ready = false
+
+        /** Call from configureFlutterEngine in every activity that runs imports. */
+        fun register(engine: FlutterEngine, context: Context) {
+            MethodChannel(engine.dartExecutor.binaryMessenger, CHANNEL)
+                .setMethodCallHandler(VideoBridge(context.applicationContext))
+        }
+    }
+}

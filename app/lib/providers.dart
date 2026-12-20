@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -5,6 +7,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'data/db/database.dart';
 import 'data/recipe.dart';
 import 'import/import_service.dart';
+import 'import/video/video_bridge.dart';
+import 'import/video/video_engine.dart';
+import 'import/video/video_importer.dart';
 import 'import/web.dart';
 import 'settings/ai_settings.dart';
 
@@ -22,10 +27,26 @@ final settingsDioProvider = Provider<Dio>(
 
 final webImporterProvider = Provider<WebImporter>((ref) => WebImporter());
 
+final videoBridgeProvider = Provider<VideoBridge>((ref) => MethodChannelVideoBridge());
+final videoEngineSettingsProvider = Provider<VideoEngineSettings>(
+  (ref) => VideoEngineSettings(ref.watch(sharedPrefsProvider)),
+);
+final videoEngineProvider = Provider<VideoEngine>(
+  (ref) => VideoEngine(ref.watch(videoBridgeProvider), ref.watch(videoEngineSettingsProvider)),
+);
+
+/// The video engine (youtubedl-android) exists on Android only.
+final videoImporterProvider = Provider<VideoImporter?>(
+  (ref) => Platform.isAndroid
+      ? VideoImporter(bridge: ref.watch(videoBridgeProvider), engine: ref.watch(videoEngineProvider))
+      : null,
+);
+
 /// Runs imports on the device. The AI config (and key) is read fresh for every import.
 final importServiceProvider = Provider<ImportService>(
   (ref) => ImportService(
     web: ref.watch(webImporterProvider),
+    video: ref.watch(videoImporterProvider),
     loadAi: () => loadAiConfig(ref.read(aiSettingsStoreProvider), ref.read(apiKeyStoreProvider)),
   ),
 );

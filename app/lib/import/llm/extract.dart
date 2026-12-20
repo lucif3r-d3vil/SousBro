@@ -19,9 +19,12 @@ const _maxErrorChars = 2000;
 enum LlmFallbackKind { aiError, noRecipe }
 
 class LlmFallback {
-  const LlmFallback(this.kind, this.reason);
+  const LlmFallback(this.kind, this.reason, {this.statusCode});
   final LlmFallbackKind kind;
   final String reason;
+
+  /// The provider's HTTP status for [LlmFallbackKind.aiError], when there was one.
+  final int? statusCode;
 }
 
 // -- draft validation (what pydantic's RecipeDraft did) -----------------------------------
@@ -206,20 +209,23 @@ bool _contained(String needle, String haystackNorm) {
 /// Ask the LLM for a RecipeDraft, retry once on invalid output, then build a Recipe.
 /// Returns a [Recipe] (extractionMethod set to [extractionMethod]) or an [LlmFallback].
 ///
+/// [sourceAuthor], when given, replaces the author the model found.
 /// grounded=true checks ingredient lines and the author against [pageText]
 /// (video import can turn this off, since transcripts aren't verbatim).
 Future<Object> extractRecipe(
-  LlmClient llm,
+  ChatJsonClient llm,
   String pageText,
   String sourceUrl, {
   String? sourcePlatform,
   String? imageUrl,
+  String? sourceAuthor,
   bool grounded = true,
   String extractionMethod = 'llm',
+  String system = systemPrompt,
   CancelToken? cancelToken,
 }) async {
   final messages = <Map<String, String>>[
-    {'role': 'system', 'content': systemPrompt},
+    {'role': 'system', 'content': system},
     {'role': 'user', 'content': userMessage(pageText, sourceUrl)},
   ];
   RecipeDraft? draft;
@@ -228,7 +234,7 @@ Future<Object> extractRecipe(
     try {
       reply = await llm.chatJson(messages, cancelToken: cancelToken);
     } on LlmError catch (e) {
-      return LlmFallback(LlmFallbackKind.aiError, 'LLM error: ${e.message}');
+      return LlmFallback(LlmFallbackKind.aiError, 'LLM error: ${e.message}', statusCode: e.statusCode);
     }
     try {
       final data = jsonDecode(reply);
@@ -285,7 +291,7 @@ Future<Object> extractRecipe(
     mealType: orNull(d.mealType),
     diet: d.diet,
     sourceUrl: sourceUrl,
-    sourceAuthor: orNull(author),
+    sourceAuthor: sourceAuthor ?? orNull(author),
     sourcePlatform: sourcePlatform,
     imageUrl: imageUrl,
     language: orNull(d.language),

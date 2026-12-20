@@ -31,6 +31,15 @@ android {
         versionName = flutter.versionName
     }
 
+    packaging {
+        // youtubedl-android runs Python from the native lib dir: libs must be extracted on install.
+        jniLibs {
+            useLegacyPackaging = true
+            // libpython.zip.so is a zip archive with a .so name: don't try to strip it.
+            keepDebugSymbols += "**/libpython.zip.so"
+        }
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
@@ -48,4 +57,12 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+// Video import engine (yt-dlp + Python). Pinned in one place; see lib/import/video/.
+// Upgrading: bump this version, build, and run a YouTube + Instagram import on a device.
+val youtubedlAndroidVersion = "0.18.1"
+
+dependencies {
+    implementation("io.github.junkfood02.youtubedl-android:library:$youtubedlAndroidVersion")
 }
