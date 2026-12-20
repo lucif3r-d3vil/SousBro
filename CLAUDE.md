@@ -152,7 +152,7 @@ adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
 - Keep imports self-contained. Temp media lives in the app's cache dir and is deleted after every import.
 - Don't leave stray `.bak`, temp or scratch files in the repo. Clean them up before finishing a task.
 - Prefer boring, well-maintained libraries. Ask before adding a new dependency.
-- License: MIT (decision pending; AGPL-3.0 is still under consideration).
+- License: GPL-3.0-or-later (required by youtubedl-android, GPLv3). New dependencies must be GPLv3-compatible. No per-file license headers; add an SPDX line only where tooling needs one.
 
 ## Working with Claude Code
 
@@ -167,3 +167,4 @@ adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
 - Personal, on-device use is the default. Don't build a public feed or recipe-sharing network out of imported content.
 - Always show the source link and creator on the recipe page.
 - Fetches only happen when the user asks, one page at a time, like a browser. No background crawling, and never bypass bot protection or paywalls.
+- The app is GPL-3.0-or-later. Keep LICENSE intact and don't add code under GPL-incompatible licenses.

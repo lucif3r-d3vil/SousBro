@@ -80,4 +80,4 @@ SousBro is for personal use. It fetches a page only when you ask, one at a time,
 
 ## License
 
-[MIT](LICENSE)
+SousBro is free software under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`). Video import uses [youtubedl-android](https://github.com/JunkFood02/youtubedl-android) (GPLv3).
