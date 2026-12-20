@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" role="img" aria-label="SousBro themed icon"><title>SousBro themed icon</title><defs><mask id="face" maskUnits="userSpaceOnUse" x="0" y="0" width="120" height="120">
+<rect width="120" height="120" fill="#fff"/>
+<circle cx="50" cy="65" r="3.8" fill="#000"/><circle cx="70" cy="65" r="3.8" fill="#000"/>
+<path d="M50 72 Q60 81 70 72" fill="none" stroke="#000" stroke-width="3.8" stroke-linecap="round"/>
+</mask></defs><g transform="translate(60 60) scale(0.62) translate(-60 -59)">
+<g fill="#000000">
+<g mask="url(#face)"><circle cx="38" cy="54" r="19"/><circle cx="60" cy="42" r="24"/><circle cx="82" cy="54" r="19"/><rect x="30" y="52" width="60" height="27" rx="8"/></g>
+<rect x="30" y="84" width="60" height="16" rx="6"/>
+</g></g></svg>

@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Flutter / Dart
+app/.dart_tool/
+app/build/
+app/.flutter-plugins*
+app/.packages
+app/android/local.properties
+app/ios/Flutter/ephemeral/
+*.g.dart
+
+# Secrets and local config (never commit)
+.env
+.env.*
+!.env.example
+cookies.txt
+*.cookies
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+*.swp
+*.bak
+*.tmp
