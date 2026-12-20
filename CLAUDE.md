@@ -71,7 +71,7 @@ The Recipe JSON is the contract between server and app. Keep it compatible with 
 ```
 Recipe {
   id: uuid, title, description?, servings: number?, prep_min?, cook_min?, total_min?,
-  ingredient_groups: [{ name?, items: [{ raw, quantity?, unit?, item, note? }] }],
+  ingredient_groups: [{ name?, items: [{ raw, quantity?, quantity_max?, unit?, item, note? }] }],
   steps: [{ text, timer_sec? }],
   tags: [], cuisine?, meal_type?, diet: [],
   nutrition?: { kcal?, protein_g?, carbs_g?, fat_g? },
@@ -80,8 +80,22 @@ Recipe {
 }
 ```
 
-- Always keep `raw` on each ingredient so a bad parse never loses data.
+- Always keep `raw` on each ingredient so a bad parse never loses data. If parsing fails, `item` = `raw` and the other fields stay empty.
+- Ranges use `quantity_max`: "2-3 cloves garlic" is `quantity: 2, quantity_max: 3, unit: "clove"`.
+- Units are canonical names: metric (`g`, `ml`, ...), US (`cup`, `tbsp`, `oz`, ...) and Indian kitchen measures (`katori`, `pinch`, ...).
 - Every import must store `source_url` and the creator handle when known. Never drop attribution.
+
+Import results (`POST /import`, and later the job API) are HTTP 200 with a `status`:
+
+```
+{ status: "ok", recipe: Recipe, extraction_method: "schema" | "llm" }
+{ status: "needs_llm_fallback", source_url, reason }
+{ status: "blocked", source_url, http_status?, reason }
+```
+
+- `extraction_method: "llm"` means the app shows a "check this import" hint.
+- `blocked` means the site refused the server. The app can fetch the page itself and resend `{ url, html }`.
+- Errors: 400 invalid URL, 403 robots.txt disallows, 413 HTML too large, 502 network error or timeout.
 
 ## Import pipeline rules
 
