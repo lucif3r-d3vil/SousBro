@@ -124,8 +124,8 @@ class WebImporter {
       cancelToken: cancelToken,
     );
     if (result is LlmFallback) {
-      final kind = result.kind == LlmFallbackKind.aiError ? FailReason.aiError : FailReason.noRecipe;
-      return ResultFailed(kind, result.reason);
+      final kind = result.kind == LlmFallbackKind.aiError ? failReasonForAi(result.errorKind) : FailReason.noRecipe;
+      return ResultFailed(kind, result.reason, httpStatus: result.statusCode);
     }
     return ResultOk(result as Recipe);
   }

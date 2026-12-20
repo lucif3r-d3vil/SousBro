@@ -10,6 +10,7 @@ import 'package:sousbro/import/import_service.dart';
 import 'package:sousbro/import/llm/client.dart';
 import 'package:sousbro/import/llm/gemini.dart';
 import 'package:sousbro/import/llm/prompts.dart';
+import 'package:sousbro/import/llm/trace.dart';
 import 'package:sousbro/import/share_url.dart';
 import 'package:sousbro/import/video/video_bridge.dart';
 import 'package:sousbro/import/video/video_engine.dart';
@@ -43,12 +44,27 @@ final draftJson = jsonEncode({
   'author': 'someone the model made up',
 });
 
+/// yt-dlp formats as Instagram (DASH: separate video and audio) and TikTok (muxed only) list them.
+const dashFormats = [
+  {'format_id': 'v240', 'vcodec': 'avc1.4d401e', 'acodec': 'none', 'height': 426},
+  {'format_id': 'v720', 'vcodec': 'avc1.64001f', 'acodec': 'none', 'height': 1280},
+  {'format_id': 'a', 'vcodec': 'none', 'acodec': 'mp4a.40.2'},
+];
+const muxedFormats = [
+  {'format_id': 'h264_540p', 'vcodec': 'h264', 'acodec': 'aac', 'height': 1024},
+];
+
 class FakeBridge implements VideoBridge {
-  FakeBridge({this.meta, this.infoError, this.audioPath, this.downloadError});
+  FakeBridge({this.meta, this.infoError, Map<String, String>? files, Map<String, String>? downloadErrors})
+    : files = files ?? {},
+      downloadErrors = downloadErrors ?? {};
   Map<String, Object?>? meta;
   String? infoError;
-  String? audioPath;
-  String? downloadError;
+
+  /// Download name ("video" / "audio") -> the file it produces, or the yt-dlp error it fails with.
+  final Map<String, String> files;
+  final Map<String, String> downloadErrors;
+  final downloads = <({String name, String format})>[];
   bool ready = true;
   final calls = <String>[];
   final cancelled = <String>[];
@@ -71,10 +87,21 @@ class FakeBridge implements VideoBridge {
   }
 
   @override
-  Future<String> downloadAudio(String url, {required String processId, required int maxBytes}) async {
-    calls.add('downloadAudio');
-    if (downloadError != null) throw VideoBridgeError('ERROR: $downloadError');
-    return audioPath!;
+  Future<String> download(
+    String url, {
+    required String processId,
+    required String name,
+    required String format,
+    required String sort,
+    required int maxBytes,
+  }) async {
+    calls.add('download');
+    downloads.add((name: name, format: format));
+    expect(sort, '+size,+br,+res');
+    if (downloadErrors[name] case final err?) throw VideoBridgeError('ERROR: $err');
+    final path = files[name];
+    if (path == null) throw const VideoBridgeError('ERROR: download produced no file');
+    return path;
   }
 
   @override
@@ -92,9 +119,11 @@ class FakeBridge implements VideoBridge {
 
 /// Records what it was asked. [replies] are served in order; an LlmError entry is thrown.
 class FakeChat implements ChatJsonClient {
-  FakeChat(this.replies, {this.media});
+  FakeChat(this.replies, {this.media = const [], this.resolution, this.trace});
   final List<Object> replies;
-  final GeminiMedia? media;
+  final List<GeminiMedia> media;
+  final MediaResolution? resolution;
+  final AiTrace? trace;
   final requests = <List<Map<String, String>>>[];
 
   @override
@@ -121,11 +150,11 @@ class Harness {
         textChats.add(c);
         return c;
       },
-      mediaClient: (_, m) {
-        mediaChats.add(FakeChat(mediaReplies.sublist(mediaChats.length), media: m));
+      mediaClient: (_, m, res, trace) {
+        mediaChats.add(FakeChat(mediaReplies.sublist(mediaChats.length), media: m, resolution: res, trace: trace));
         return mediaChats.last;
       },
-      files: (_) => this.files,
+      files: (_, _) => this.files,
     );
   }
 
@@ -142,8 +171,8 @@ class Harness {
       importer.importUrl(url, detectVideoPlatform(url)!, ai: ai, cancelToken: cancelToken, onStage: stages.add);
 }
 
-Future<String> tempAudio(Directory dir, int bytes, {String ext = 'm4a'}) async {
-  final f = File('${dir.path}/audio.$ext');
+Future<String> tempFile(Directory dir, int bytes, {String name = 'audio', String ext = 'm4a'}) async {
+  final f = File('${dir.path}/$name.$ext');
   final raf = await f.open(mode: FileMode.write);
   await raf.truncate(bytes);
   await raf.close();
@@ -238,7 +267,7 @@ void main() {
     test('caption with ingredients: caption only, no download, attribution kept', () async {
       final h = Harness(FakeBridge(meta: info('ytdlp_youtube_short_caption.json')));
       final r = await h.run('https://youtube.com/shorts/abcDEF12345?si=track', gemini) as ResultOk;
-      expect(h.bridge.calls, isNot(contains('downloadAudio')));
+      expect(h.bridge.downloads, isEmpty);
       expect(h.mediaChats, isEmpty);
       final user = h.textChats.single.requests.single[1]['content']!;
       expect(user, contains('1 katori toor dal'));
@@ -257,18 +286,19 @@ void main() {
       final h = Harness(FakeBridge(meta: info('ytdlp_youtube_short_caption.json', {'description': 'So good!'})));
       final r = await h.run(ytShort, gemini);
       expect(r, isA<ResultOk>());
-      expect(h.bridge.calls, isNot(contains('downloadAudio')));
-      final media = h.mediaChats.single.media as YoutubeMedia;
+      expect(h.bridge.downloads, isEmpty);
+      final media = h.mediaChats.single.media.single as YoutubeMedia;
       expect(media.watchUrl, 'https://www.youtube.com/watch?v=abcDEF12345');
       expect(h.stages, contains('Gemini is watching the video'));
     });
 
-    test('YouTube URL refused (e.g. unlisted): falls back to the audio', () async {
+    test('YouTube URL refused (e.g. unlisted): falls back to a downloaded clip', () async {
       final bridge = FakeBridge(meta: info('ytdlp_youtube_short_caption.json', {'description': ''}));
-      bridge.audioPath = await tempAudio(tmp, 1000);
+      bridge.files['video'] = await tempFile(tmp, 1000, name: 'video', ext: 'mp4');
       final h = Harness(bridge, media: [const LlmError('LLM HTTP 400: bad uri', statusCode: 400), draftJson]);
       expect(await h.run(ytShort, gemini), isA<ResultOk>());
-      expect(h.mediaChats.map((c) => c.media.runtimeType), [YoutubeMedia, InlineMedia]);
+      expect(h.mediaChats.map((c) => c.media.single.runtimeType), [YoutubeMedia, InlineMedia]);
+      expect(h.mediaChats.first.resolution, MediaResolution.low); // YouTube URL: LOW at 0.2 fps
     });
 
     test('YouTube URL hits the quota: no audio retry, AI error', () async {
@@ -278,7 +308,7 @@ void main() {
       );
       final r = await h.run(ytShort, gemini);
       expect(r, isA<ResultFailed>().having((r) => r.reason, 'reason', FailReason.aiError));
-      expect(h.bridge.calls, isNot(contains('downloadAudio')));
+      expect(h.bridge.downloads, isEmpty);
     });
 
     test('YouTube metadata broken: oEmbed fills title/author/thumbnail, Gemini reads the URL', () async {
@@ -298,7 +328,7 @@ void main() {
         dio: fakeDio(oembed),
       );
       final r = await h.run(ytShort, gemini) as ResultOk;
-      expect(h.mediaChats.single.media, isA<YoutubeMedia>());
+      expect(h.mediaChats.single.media.single, isA<YoutubeMedia>());
       expect(r.recipe.sourceAuthor, '@testkitchendemo');
       expect(r.recipe.imageUrl, 'https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg');
       expect(h.mediaChats.single.requests.single[1]['content'], contains('Video title: Dal Tadka'));
@@ -316,39 +346,149 @@ void main() {
       expect(r, isA<ResultFailed>().having((r) => r.reason, 'reason', FailReason.unreachable));
     });
 
-    test('Instagram reel on Gemini: small audio goes inline with the caption', () async {
-      final bridge = FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json'));
-      bridge.audioPath = await tempAudio(tmp, 2000);
+    test('Instagram reel: smallest video-only stream <=480p + audio-only, inline, MEDIUM at 1 fps', () async {
+      final bridge = FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json', {'formats': dashFormats}));
+      bridge.files['video'] = await tempFile(tmp, 3000, name: 'video', ext: 'mp4');
+      bridge.files['audio'] = await tempFile(tmp, 2000);
       final h = Harness(bridge);
       final r = await h.run(igReel, gemini) as ResultOk;
-      final media = h.mediaChats.single.media as InlineMedia;
-      expect((media.mimeType, media.bytes.length), ('audio/m4a', 2000));
-      expect(h.mediaChats.single.requests.single[1]['content'], contains('One-pot dal tonight'));
+      expect(bridge.downloads, [
+        (name: 'video', format: 'bv[height<=?480]/bv'),
+        (name: 'audio', format: 'ba'),
+      ]);
+      final chat = h.mediaChats.single;
+      final parts = chat.media.cast<InlineMedia>();
+      expect([for (final p in parts) (p.mimeType, p.bytes.length, p.fps)], [
+        ('video/mp4', 3000, clipFps),
+        ('audio/m4a', 2000, clipFps),
+      ]);
+      expect(chat.resolution, MediaResolution.medium); // fixture reel is under 3 minutes
+      final user = chat.requests.single[1]['content']!;
+      expect(user, contains('One-pot dal tonight'));
+      expect(user, contains('silent video plus its sound as a separate audio file'));
       expect(r.recipe.sourceAuthor, 'demo.kitchen'); // channel, since uploader_id isn't a handle
       expect(r.recipe.sourcePlatform, 'instagram');
       expect(h.bridge.cleaned, hasLength(1));
       verifyNever(() => h.files.upload(any(), any(), cancelToken: any(named: 'cancelToken')));
     });
 
-    test('audio over 14 MB: Files API upload, deleted after extraction', () async {
-      final bridge = FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json'));
-      bridge.audioPath = await tempAudio(tmp, maxInlineAudioBytes + 1, ext: 'webm');
+    test('music only, recipe as text on screen, no caption: Gemini reads the frames', () async {
+      final bridge = FakeBridge(
+        meta: info('ytdlp_instagram_reel_short_caption.json', {
+          'description': '',
+          'duration': 42,
+          'formats': dashFormats,
+        }),
+      );
+      bridge.files['video'] = await tempFile(tmp, 4000, name: 'video', ext: 'mp4');
+      bridge.files['audio'] = await tempFile(tmp, 900); // just the music
+      final h = Harness(bridge);
+      final r = await h.run(igReel, gemini) as ResultOk;
+      expect(h.textChats, isEmpty, reason: 'no caption-only attempt');
+      final chat = h.mediaChats.single;
+      expect(chat.media.first, isA<InlineMedia>().having((m) => m.mimeType, 'mime', 'video/mp4'));
+      expect((chat.media.first as InlineMedia).fps, 1.0);
+      expect(chat.resolution, MediaResolution.medium);
+      final system = chat.requests.single[0]['content']!;
+      expect(system, videoSystemPrompt);
+      expect(system, contains('only as text on screen'));
+      expect(system, contains('Amounts written on screen count as stated'));
+      final user = chat.requests.single[1]['content']!;
+      expect(user, contains('The video has no caption.'));
+      expect(user, contains('on-screen text'));
+      expect(r.recipe.extractionMethod, 'video');
+      expect(r.recipe.ingredientGroups.single.items.first.raw, '1 katori toor dal');
+      expect(h.stages, contains('Gemini is watching the video'));
+    });
+
+    test('muxed formats only (TikTok-style): the smallest muxed file <=480p, one part', () async {
+      final bridge = FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json', {'formats': muxedFormats}));
+      bridge.files['video'] = await tempFile(tmp, 5000, name: 'video', ext: 'mp4');
+      final h = Harness(bridge);
+      expect(await h.run(igReel, gemini), isA<ResultOk>());
+      expect(bridge.downloads, [(name: 'video', format: 'b[height<=?480]/b')]);
+      final chat = h.mediaChats.single;
+      expect(chat.media.single, isA<InlineMedia>().having((m) => m.fps, 'fps', clipFps));
+      expect(chat.requests.single[1]['content'], contains('The video is attached, with its sound.'));
+    });
+
+    test('clip over 3 minutes: LOW resolution, still 1 fps', () async {
+      final bridge = FakeBridge(
+        meta: info('ytdlp_instagram_reel_short_caption.json', {'duration': 200, 'formats': dashFormats}),
+      );
+      bridge.files['video'] = await tempFile(tmp, 3000, name: 'video', ext: 'mp4');
+      bridge.files['audio'] = await tempFile(tmp, 2000);
+      final h = Harness(bridge);
+      expect(await h.run(igReel, gemini), isA<ResultOk>());
+      expect(h.mediaChats.single.resolution, MediaResolution.low);
+      expect((h.mediaChats.single.media.first as InlineMedia).fps, clipFps);
+    });
+
+    test('video over $maxClipMinutes minutes: audio only, no video download', () async {
+      final bridge = FakeBridge(
+        meta: info('ytdlp_instagram_reel_short_caption.json', {'duration': 8 * 60, 'formats': dashFormats}),
+      );
+      bridge.files['audio'] = await tempFile(tmp, 2000);
+      final h = Harness(bridge);
+      expect(await h.run(igReel, gemini), isA<ResultOk>());
+      expect(bridge.downloads, [(name: 'audio', format: 'ba/b')]);
+      final chat = h.mediaChats.single;
+      expect(chat.media.single, isA<InlineMedia>().having((m) => (m.mimeType, m.fps), 'part', ('audio/m4a', null)));
+      expect(chat.resolution, isNull);
+      expect(chat.requests.single[1]['content'], contains("The video's audio is attached."));
+    });
+
+    test('video download fails (e.g. too big): falls back to the audio', () async {
+      final bridge = FakeBridge(
+        meta: info('ytdlp_instagram_reel_short_caption.json', {'formats': dashFormats}),
+        downloadErrors: {'video': 'File is larger than max-filesize'},
+      );
+      bridge.files['audio'] = await tempFile(tmp, 2000);
+      final h = Harness(bridge);
+      expect(await h.run(igReel, gemini), isA<ResultOk>());
+      expect(bridge.downloads.map((d) => d.name), ['video', 'audio']);
+      expect(h.mediaChats.single.media.single, isA<InlineMedia>().having((m) => m.mimeType, 'mime', 'audio/m4a'));
+    });
+
+    test('the model refuses the clip (HTTP 400, e.g. too many tokens): falls back to the audio', () async {
+      final bridge = FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json', {'formats': dashFormats}));
+      bridge.files['video'] = await tempFile(tmp, 3000, name: 'video', ext: 'mp4');
+      bridge.files['audio'] = await tempFile(tmp, 2000);
+      final h = Harness(
+        bridge,
+        media: [
+          const LlmError('LLM HTTP 400: too many tokens', statusCode: 400, kind: LlmErrorKind.http),
+          draftJson,
+        ],
+      );
+      expect(await h.run(igReel, gemini), isA<ResultOk>());
+      expect(h.mediaChats.map((c) => c.media.length), [2, 1]);
+    });
+
+    test('clip and audio over 10 MB together: both go through the Files API, deleted after', () async {
+      final bridge = FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json', {'formats': dashFormats}));
+      bridge.files['video'] = await tempFile(tmp, maxInlineBytes - 100, name: 'video', ext: 'mp4');
+      bridge.files['audio'] = await tempFile(tmp, 200, ext: 'webm');
       final files = MockFiles();
-      when(
-        () => files.upload(any(), any(), cancelToken: any(named: 'cancelToken')),
-      ).thenAnswer((_) async => (name: 'files/abc', uri: 'https://g.example/files/abc'));
+      when(() => files.upload(any(), any(), cancelToken: any(named: 'cancelToken'))).thenAnswer(
+        (inv) async => (
+          name: 'files/${(inv.positionalArguments[1] as String).split('/').first}',
+          uri: 'https://g.example/${inv.positionalArguments[1]}',
+        ),
+      );
       when(() => files.delete(any())).thenAnswer((_) async {});
       final h = Harness(bridge, files: files);
       expect(await h.run(igReel, gemini), isA<ResultOk>());
-      final media = h.mediaChats.single.media as FileMedia;
-      expect((media.uri, media.mimeType), ('https://g.example/files/abc', 'audio/webm'));
-      verify(() => files.upload(bridge.audioPath!, 'audio/webm', cancelToken: any(named: 'cancelToken'))).called(1);
-      verify(() => files.delete('files/abc')).called(1);
+      final media = h.mediaChats.single.media.cast<FileMedia>();
+      expect([for (final m in media) (m.mimeType, m.fps)], [('video/mp4', clipFps), ('audio/webm', clipFps)]);
+      verify(() => files.delete('files/video')).called(1);
+      verify(() => files.delete('files/audio')).called(1);
+      expect(h.stages, contains('uploading the video to Gemini'));
     });
 
-    test('Files API file is deleted even when extraction fails', () async {
+    test('Files API files are deleted even when extraction fails', () async {
       final bridge = FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json'));
-      bridge.audioPath = await tempAudio(tmp, maxInlineAudioBytes + 1);
+      bridge.files['video'] = await tempFile(tmp, maxInlineBytes + 1, name: 'video', ext: 'mp4');
       final files = MockFiles();
       when(
         () => files.upload(any(), any(), cancelToken: any(named: 'cancelToken')),
@@ -359,11 +499,68 @@ void main() {
       verify(() => files.delete('files/abc')).called(1);
     });
 
+    test('upload fails: "upload failed", with the cause in Details', () async {
+      final bridge = FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json'));
+      bridge.files['video'] = await tempFile(tmp, maxInlineBytes + 1, name: 'video', ext: 'mp4');
+      final files = MockFiles();
+      when(() => files.upload(any(), any(), cancelToken: any(named: 'cancelToken'))).thenThrow(
+        const LlmError(
+          'upload to Gemini (sending the file) failed: could not reach the provider (SocketException: reset)',
+          kind: LlmErrorKind.upload,
+        ),
+      );
+      final r = await Harness(bridge, files: files).run(igReel, gemini) as ResultFailed;
+      expect(r.reason, FailReason.aiUploadFailed);
+      expect(r.detail, startsWith('No HTTP status'));
+      expect(r.detail, contains('SocketException: reset'));
+    });
+
+    test('no answer from Gemini: "unreachable", not an API-key error', () async {
+      final bridge = FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json', {'description': ''}));
+      bridge.files['video'] = await tempFile(tmp, 3000, name: 'video', ext: 'mp4');
+      final h = Harness(
+        bridge,
+        media: [
+          const LlmError(
+            'Gemini request failed: could not reach the provider (connectionError, HttpException: Connection closed before full header was received)',
+            kind: LlmErrorKind.network,
+          ),
+        ],
+      );
+      final r = await h.run(igReel, gemini) as ResultFailed;
+      expect(r.reason, FailReason.aiUnreachable);
+      expect(r.detail, contains('Connection closed before full header was received'));
+      expect(bridge.downloads.map((d) => d.name), ['video'], reason: 'no audio retry on a network failure');
+    });
+
+    test('Gemini too slow: "timed out"', () async {
+      final bridge = FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json', {'description': ''}));
+      bridge.files['video'] = await tempFile(tmp, 3000, name: 'video', ext: 'mp4');
+      final h = Harness(
+        bridge,
+        media: [const LlmError('Gemini request timed out waiting for the answer', kind: LlmErrorKind.timeout)],
+      );
+      expect((await h.run(igReel, gemini) as ResultFailed).reason, FailReason.aiTimeout);
+    });
+
+    test('provider HTTP error: Details lead with the status and the provider message', () async {
+      final bridge = FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json', {'description': ''}));
+      bridge.files['video'] = await tempFile(tmp, 3000, name: 'video', ext: 'mp4');
+      final h = Harness(
+        bridge,
+        media: [const LlmError('LLM HTTP 503: The model is overloaded', statusCode: 503, kind: LlmErrorKind.http)],
+      );
+      final r = await h.run(igReel, gemini) as ResultFailed;
+      expect((r.reason, r.httpStatus), (FailReason.aiError, 503));
+      expect(r.detail.split('\n').first, 'HTTP 503');
+      expect(r.detail, contains('The model is overloaded'));
+    });
+
     test('too long and the caption has no ingredients: refused before download or AI', () async {
       final h = Harness(FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json', {'duration': 20 * 60})));
       final r = await h.run(igReel, gemini);
       expect(r, isA<ResultFailed>().having((r) => r.reason, 'reason', FailReason.videoTooLong));
-      expect(h.bridge.calls, isNot(contains('downloadAudio')));
+      expect(h.bridge.downloads, isEmpty);
       expect([...h.textChats, ...h.mediaChats], isEmpty);
     });
 
@@ -385,16 +582,22 @@ void main() {
       expect(r.message, "This YouTube video is age-restricted. SousBro doesn't try to get around that.");
     });
 
-    test('restriction during the audio download is blocked too', () async {
+    test('restriction during the video download is blocked too', () async {
       final h = Harness(
-        FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json'), downloadError: '[Instagram] x: Private video'),
+        FakeBridge(
+          meta: info('ytdlp_instagram_reel_short_caption.json'),
+          downloadErrors: {'video': '[Instagram] x: Private video'},
+        ),
       );
       expect(await h.run(igReel, gemini), isA<ResultBlocked>());
     });
 
-    test('audio download fails: caption alone is tried', () async {
+    test('video and audio downloads fail: caption alone is tried', () async {
       final h = Harness(
-        FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json'), downloadError: 'Unable to extract video url'),
+        FakeBridge(
+          meta: info('ytdlp_instagram_reel_short_caption.json'),
+          downloadErrors: {'video': 'Unable to extract video url', 'audio': 'Unable to extract video url'},
+        ),
       );
       expect(await h.run(igReel, gemini), isA<ResultOk>());
       expect(h.textChats, hasLength(1));
@@ -404,7 +607,7 @@ void main() {
     test('non-Gemini provider: caption only, never downloads', () async {
       final h = Harness(FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json')));
       expect(await h.run(igReel, openRouter), isA<ResultOk>());
-      expect(h.bridge.calls, isNot(contains('downloadAudio')));
+      expect(h.bridge.downloads, isEmpty);
       expect(h.textChats.single.requests.single[1]['content'], contains('One-pot dal tonight'));
     });
 
@@ -513,5 +716,25 @@ void main() {
       expect(last.kind, ImportFailure.blocked);
       expect(last.message, contains('Instagram login is coming soon'));
     });
+  });
+
+  test('AI failures get distinct messages; Details keep status, provider message and trace', () {
+    String msg(FailReason r, {int? status}) =>
+        (stateForResult(ResultFailed(r, 'HTTP 500\nLLM error: boom\nAI calls:\n+0.1s generate', httpStatus: status))
+                as ImportFailed)
+            .message;
+    final messages = {
+      msg(FailReason.aiError, status: 500),
+      msg(FailReason.aiUnreachable),
+      msg(FailReason.aiTimeout),
+      msg(FailReason.aiUploadFailed),
+    };
+    expect(messages, hasLength(4));
+    expect(msg(FailReason.aiError, status: 500), contains('(HTTP 500)'));
+    expect(msg(FailReason.aiUnreachable), startsWith("Couldn't reach your AI provider"));
+    expect(msg(FailReason.aiTimeout), contains('took too long'));
+    expect(msg(FailReason.aiUploadFailed), contains('Uploading the video to Gemini failed'));
+    final state = stateForResult(const ResultFailed(FailReason.aiUnreachable, 'No HTTP status\nx')) as ImportFailed;
+    expect((state.kind, state.detail), (ImportFailure.aiError, 'No HTTP status\nx'));
   });
 }

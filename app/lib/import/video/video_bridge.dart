@@ -29,8 +29,17 @@ abstract interface class VideoBridge {
   /// yt-dlp metadata (raw JSON map). No download.
   Future<Map<String, Object?>> getInfo(String url, {required String processId});
 
-  /// Downloads the smallest file with audio into the app cache and returns its path.
-  Future<String> downloadAudio(String url, {required String processId, required int maxBytes});
+  /// Downloads one file picked by yt-dlp's [format] selector and [sort] order (no merging, no
+  /// ffmpeg) into this import's cache folder as `<name>.<ext>`, and returns its path. Over
+  /// [maxBytes] it fails without downloading.
+  Future<String> download(
+    String url, {
+    required String processId,
+    required String name,
+    required String format,
+    required String sort,
+    required int maxBytes,
+  });
 
   Future<void> cancel(String processId);
 
@@ -76,8 +85,22 @@ class MethodChannelVideoBridge implements VideoBridge {
   }
 
   @override
-  Future<String> downloadAudio(String url, {required String processId, required int maxBytes}) async {
-    final path = await _call<String>('downloadAudio', {'url': url, 'processId': processId, 'maxBytes': maxBytes});
+  Future<String> download(
+    String url, {
+    required String processId,
+    required String name,
+    required String format,
+    required String sort,
+    required int maxBytes,
+  }) async {
+    final path = await _call<String>('download', {
+      'url': url,
+      'processId': processId,
+      'name': name,
+      'format': format,
+      'sort': sort,
+      'maxBytes': maxBytes,
+    });
     if (path == null || path.isEmpty) throw const VideoBridgeError('download produced no file');
     return path;
   }

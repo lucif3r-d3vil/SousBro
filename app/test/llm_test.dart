@@ -56,9 +56,9 @@ void main() {
 
     test('system prompt and version', () {
       expect(systemPrompt, legacy['system']);
-      // extract-v2 = the original extract-v1 web prompt (unchanged) + the video prompt.
+      // extract-v3 = the original extract-v1 web prompt (unchanged) + the video prompt (on-screen text).
       expect(legacy['prompt_version'], 'extract-v1');
-      expect(promptVersion, 'extract-v2');
+      expect(promptVersion, 'extract-v3');
     });
 
     test('user and retry messages', () {
