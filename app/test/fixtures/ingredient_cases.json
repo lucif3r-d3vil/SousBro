@@ -1,5 +1,5 @@
 {
-  "_comment": "Ingredient parser cases exported from the legacy Python parser (tests/test_ingredients.py). The Dart parser must produce exactly these fields.",
+  "_comment": "Ingredient parser spec (first exported from the original Python parser). The Dart parser must produce exactly these fields.",
   "cases": [
     {
       "raw": "1 1/2 cups all-purpose flour",

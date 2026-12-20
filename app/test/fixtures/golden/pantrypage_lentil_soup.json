@@ -1,0 +1,148 @@
+{
+  "url": "https://www.pantrypage.example/red-lentil-soup/",
+  "recipe": {
+    "title": "Cozy Red Lentil Soup",
+    "description": "A thick, lemony lentil soup made from pantry staples in about half an hour.",
+    "servings": 4.0,
+    "prep_min": 10,
+    "cook_min": 25,
+    "total_min": 35,
+    "ingredient_groups": [
+      {
+        "name": "For the soup",
+        "items": [
+          {
+            "raw": "1 tbsp olive oil",
+            "quantity": 1.0,
+            "quantity_max": null,
+            "unit": "tbsp",
+            "item": "olive oil",
+            "note": null
+          },
+          {
+            "raw": "1 medium onion, diced",
+            "quantity": 1.0,
+            "quantity_max": null,
+            "unit": null,
+            "item": "onion",
+            "note": "medium; diced"
+          },
+          {
+            "raw": "2-3 cloves garlic, minced",
+            "quantity": 2.0,
+            "quantity_max": 3.0,
+            "unit": "clove",
+            "item": "garlic",
+            "note": "minced"
+          },
+          {
+            "raw": "1 tsp ground cumin",
+            "quantity": 1.0,
+            "quantity_max": null,
+            "unit": "tsp",
+            "item": "ground cumin",
+            "note": null
+          },
+          {
+            "raw": "½ tsp smoked paprika",
+            "quantity": 0.5,
+            "quantity_max": null,
+            "unit": "tsp",
+            "item": "smoked paprika",
+            "note": null
+          },
+          {
+            "raw": "1½ cups red lentils (rinsed)",
+            "quantity": 1.5,
+            "quantity_max": null,
+            "unit": "cup",
+            "item": "red lentils",
+            "note": "rinsed"
+          },
+          {
+            "raw": "1 (14 oz) can diced tomatoes",
+            "quantity": 1.0,
+            "quantity_max": null,
+            "unit": "can",
+            "item": "diced tomatoes",
+            "note": "14 oz"
+          },
+          {
+            "raw": "4 cups vegetable broth",
+            "quantity": 4.0,
+            "quantity_max": null,
+            "unit": "cup",
+            "item": "vegetable broth",
+            "note": null
+          }
+        ]
+      },
+      {
+        "name": "To finish",
+        "items": [
+          {
+            "raw": "Juice of ½ lemon",
+            "quantity": null,
+            "quantity_max": null,
+            "unit": null,
+            "item": "Juice of 1/2 lemon",
+            "note": null
+          },
+          {
+            "raw": "Salt to taste",
+            "quantity": null,
+            "quantity_max": null,
+            "unit": null,
+            "item": "Salt",
+            "note": "to taste"
+          },
+          {
+            "raw": "Fresh parsley, for serving",
+            "quantity": null,
+            "quantity_max": null,
+            "unit": null,
+            "item": "Fresh parsley",
+            "note": "for serving"
+          }
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "text": "Warm the olive oil in a large pot over medium heat. Add the onion and cook until soft, about 5 minutes.",
+        "timer_sec": null
+      },
+      {
+        "text": "Stir in the garlic, cumin and paprika and cook for 1 minute, until fragrant.",
+        "timer_sec": null
+      },
+      {
+        "text": "Add the lentils, tomatoes and broth. Simmer for 20 minutes, until the lentils fall apart.",
+        "timer_sec": null
+      },
+      {
+        "text": "Blend half the soup, stir in the lemon juice and season with salt. Serve with parsley.",
+        "timer_sec": null
+      }
+    ],
+    "tags": [
+      "lentil soup",
+      "vegan",
+      "weeknight",
+      "pantry"
+    ],
+    "cuisine": "Mediterranean",
+    "meal_type": "Soup",
+    "diet": [
+      "Vegan"
+    ],
+    "nutrition": null,
+    "image_url": "https://www.pantrypage.example/img/lentil-soup-og.jpg",
+    "source_url": "https://www.pantrypage.example/red-lentil-soup/",
+    "source_author": "Mara Quill",
+    "source_platform": "pantrypage.example",
+    "language": "en",
+    "notes": null,
+    "deleted_at": null
+  }
+}

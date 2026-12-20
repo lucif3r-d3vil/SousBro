@@ -1,6 +1,6 @@
 import 'package:sousbro/data/recipe.dart';
 
-/// The Recipe JSON contract (same keys as the legacy server), minus id and timestamps.
+/// The Recipe JSON contract (same keys as the original Python server), minus id and timestamps.
 Map<String, Object?> recipeJson(Recipe r) => {
   'title': r.title,
   'description': r.description,

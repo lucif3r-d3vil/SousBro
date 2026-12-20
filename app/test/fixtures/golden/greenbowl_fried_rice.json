@@ -1,0 +1,136 @@
+{
+  "url": "https://greenbowl.example/quick-veggie-fried-rice/",
+  "recipe": {
+    "title": "Quick Veggie Fried Rice",
+    "description": "Fried rice with frozen vegetables and a simple soy-sesame sauce.",
+    "servings": 2.0,
+    "prep_min": 5,
+    "cook_min": 12,
+    "total_min": 17,
+    "ingredient_groups": [
+      {
+        "name": "Rice",
+        "items": [
+          {
+            "raw": "2 cups cooked jasmine rice (day-old)",
+            "quantity": 2.0,
+            "quantity_max": null,
+            "unit": "cup",
+            "item": "cooked jasmine rice",
+            "note": "day-old"
+          },
+          {
+            "raw": "1 tbsp neutral oil",
+            "quantity": 1.0,
+            "quantity_max": null,
+            "unit": "tbsp",
+            "item": "neutral oil",
+            "note": null
+          },
+          {
+            "raw": "1 cup frozen peas and carrots",
+            "quantity": 1.0,
+            "quantity_max": null,
+            "unit": "cup",
+            "item": "frozen peas and carrots",
+            "note": null
+          },
+          {
+            "raw": "3 green onions, sliced",
+            "quantity": 3.0,
+            "quantity_max": null,
+            "unit": null,
+            "item": "green onions",
+            "note": "sliced"
+          }
+        ]
+      },
+      {
+        "name": "Sauce",
+        "items": [
+          {
+            "raw": "2 tbsp soy sauce",
+            "quantity": 2.0,
+            "quantity_max": null,
+            "unit": "tbsp",
+            "item": "soy sauce",
+            "note": null
+          },
+          {
+            "raw": "1 tsp toasted sesame oil",
+            "quantity": 1.0,
+            "quantity_max": null,
+            "unit": "tsp",
+            "item": "toasted sesame oil",
+            "note": null
+          },
+          {
+            "raw": "1/2 tsp sugar",
+            "quantity": 0.5,
+            "quantity_max": null,
+            "unit": "tsp",
+            "item": "sugar",
+            "note": null
+          },
+          {
+            "raw": "1 pinch white pepper",
+            "quantity": 1.0,
+            "quantity_max": null,
+            "unit": "pinch",
+            "item": "white pepper",
+            "note": null
+          }
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "text": "Sauce",
+        "timer_sec": null
+      },
+      {
+        "text": "Whisk the soy sauce, sesame oil, sugar and pepper in a small bowl.",
+        "timer_sec": null
+      },
+      {
+        "text": "Rice",
+        "timer_sec": null
+      },
+      {
+        "text": "Heat the oil in a wok over high heat and fry the peas and carrots for 2 minutes.",
+        "timer_sec": null
+      },
+      {
+        "text": "Add the rice and fry, stirring, until hot and a little crisp, about 6 minutes.",
+        "timer_sec": null
+      },
+      {
+        "text": "Pour over the sauce, toss, and top with the green onions.",
+        "timer_sec": null
+      }
+    ],
+    "tags": [
+      "fried rice",
+      "vegetarian",
+      "20 minutes"
+    ],
+    "cuisine": "Chinese-inspired",
+    "meal_type": "Main Course,Side Dish",
+    "diet": [
+      "Vegetarian"
+    ],
+    "nutrition": {
+      "kcal": 412.0,
+      "protein_g": 11.0,
+      "carbs_g": 64.0,
+      "fat_g": 12.5
+    },
+    "image_url": "https://greenbowl.example/img/fried-rice.jpg",
+    "source_url": "https://greenbowl.example/quick-veggie-fried-rice/",
+    "source_author": "Theo Brightwater",
+    "source_platform": "greenbowl.example",
+    "language": "en",
+    "notes": null,
+    "deleted_at": null
+  }
+}

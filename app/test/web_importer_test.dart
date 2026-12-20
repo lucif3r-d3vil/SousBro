@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,10 +14,16 @@ import 'package:sousbro/settings/ai_settings.dart';
 import 'helpers/fake_http.dart';
 import 'helpers/recipe_json.dart';
 
-const hummusUrl = 'https://www.loveandlemons.com/hummus-recipe/';
-const friedRiceUrl = 'https://minimalistbaker.com/easy-vegan-fried-rice/';
-const inspiredUrl = 'https://www.inspiredtaste.net/15938/easy-and-smooth-hummus-recipe/';
-const aboutUrl = 'https://www.loveandlemons.com/about/';
+// Synthetic fixture pages (test/fixtures, made-up sites): name -> URL.
+const lentilUrl = 'https://www.pantrypage.example/red-lentil-soup/';
+const riceUrl = 'https://greenbowl.example/quick-veggie-fried-rice/';
+const hummusUrl = 'https://www.spoonful.example/recipes/lemony-white-bean-hummus/';
+const aboutUrl = 'https://www.pantrypage.example/about/';
+const schemaPages = [
+  ('pantrypage_lentil_soup', lentilUrl),
+  ('greenbowl_fried_rice', riceUrl),
+  ('spoonful_white_bean_hummus', hummusUrl),
+];
 
 const cfChallenge =
     '<html><head><title>Just a moment...</title></head>'
@@ -63,54 +70,23 @@ Recipe ok(Object r) {
 }
 
 void main() {
-  // -- mapping vs. the legacy Python goldens ------------------------------------------------
+  // -- schema.org mapping on the synthetic fixture pages -----------------------------------------
 
-  group('schema.org mapping matches the legacy server (golden files)', () {
-    // Fields that legitimately differ from the Python output, with the reason. Everything else
-    // must be identical.
-    const knownDifferences = {
-      // recipe-scrapers has a loveandlemons-specific scraper that reads the ingredient lines from
-      // the page's HTML (with "▢" checkboxes and commas); the port uses the JSON-LD lines.
-      'loveandlemons_hummus': {'ingredient_groups'},
-      // recipeYield is "6 Servings (Makes 1 ½ cups)": recipe-scrapers misread it as "6 cups";
-      // the port reads 6 servings and keeps the full yield as the note.
-      'inspiredtaste_hummus': {'servings', 'notes'},
-      'minimalistbaker_fried_rice': <String>{},
-    };
-
-    for (final MapEntry(key: name, value: skip) in knownDifferences.entries) {
+  group('schema.org mapping (golden files)', () {
+    // Golden files are reviewed snapshots of the mapper's output. After an intended change run
+    //   UPDATE_GOLDENS=1 flutter test test/web_importer_test.dart
+    // and review the diff in test/fixtures/golden/ before committing.
+    final update = Platform.environment['UPDATE_GOLDENS'] == '1';
+    for (final (name, url) in schemaPages) {
       test(name, () {
-        final golden = jsonDecode(fixture('golden/$name.json')) as Map<String, dynamic>;
-        final recipe = parseHtml(fixture('$name.html'), golden['url'] as String) as Recipe;
-        final got = jsonDecode(jsonEncode(recipeJson(recipe))) as Map<String, dynamic>;
-        final want = golden['recipe'] as Map<String, dynamic>;
-        for (final key in want.keys.where((k) => !skip.contains(k))) {
-          expect(got[key], want[key], reason: '$name: $key');
-        }
+        final recipe = parseHtml(fixture('$name.html'), url) as Recipe;
+        final got = jsonDecode(jsonEncode({'url': url, 'recipe': recipeJson(recipe)}));
+        final file = File('test/fixtures/golden/$name.json');
+        if (update) file.writeAsStringSync('${const JsonEncoder.withIndent('  ').convert(got)}\n');
+        expect(got, jsonDecode(file.readAsStringSync()));
         expect(recipe.extractionMethod, 'schema');
       });
-    }
 
-    test('the known differences are what we expect', () {
-      final hummus = parseHtml(fixture('loveandlemons_hummus.html'), hummusUrl) as Recipe;
-      expect(hummus.ingredientGroups.single.items.map((i) => i.raw).first, '1½ cups cooked chickpeas (drained and rinsed)');
-      expect(hummus.ingredientGroups.single.items, hasLength(9)); // same count as the server
-      final inspired = parseHtml(fixture('inspiredtaste_hummus.html'), inspiredUrl) as Recipe;
-      expect(inspired.servings, 6);
-      expect(inspired.notes, 'Yield: 6 Servings (Makes 1 ½ cups)');
-    });
-
-    test('page without a recipe has no recipe data', () {
-      final golden = jsonDecode(fixture('golden/loveandlemons_about.json')) as Map<String, dynamic>;
-      expect(golden['status'], 'needs_llm_fallback');
-      expect(parseHtml(fixture('loveandlemons_about.html'), aboutUrl), isA<NoRecipeData>());
-    });
-
-    for (final (name, url) in [
-      ('loveandlemons_hummus', hummusUrl),
-      ('minimalistbaker_fried_rice', friedRiceUrl),
-      ('inspiredtaste_hummus', inspiredUrl),
-    ]) {
       test('$name: every ingredient keeps its raw text', () {
         final recipe = parseHtml(fixture('$name.html'), url) as Recipe;
         for (final ing in recipe.ingredientGroups.expand((g) => g.items)) {
@@ -119,6 +95,44 @@ void main() {
         }
       });
     }
+
+    test('@graph + WP Recipe Maker card: named groups from the card, checkbox glyphs dropped', () {
+      final r = parseHtml(fixture('pantrypage_lentil_soup.html'), lentilUrl) as Recipe;
+      expect(r.title, 'Cozy Red Lentil Soup');
+      expect(r.ingredientGroups.map((g) => g.name), ['For the soup', 'To finish']);
+      expect(r.ingredientGroups.first.items.first.raw, '1 tbsp olive oil');
+      final garlic = r.ingredientGroups.first.items[2];
+      expect((garlic.quantity, garlic.quantityMax, garlic.unit), (2, 3, 'clove'));
+      expect((r.servings, r.prepMin, r.cookMin, r.totalMin), (4, 10, 25, 35));
+      expect(r.sourceAuthor, 'Mara Quill');
+      expect(r.imageUrl, 'https://www.pantrypage.example/img/lentil-soup-og.jpg'); // og:image first
+      expect(r.steps, hasLength(4));
+    });
+
+    test('HowToSection steps, nutrition and a Tasty Recipes card', () {
+      final r = parseHtml(fixture('greenbowl_fried_rice.html'), riceUrl) as Recipe;
+      expect(r.ingredientGroups.map((g) => g.name), ['Rice', 'Sauce']);
+      expect(r.steps.map((s) => s.text), contains('Pour over the sauce, toss, and top with the green onions.'));
+      expect((r.nutrition?.kcal, r.nutrition?.fatG), (412, 12.5));
+      expect(r.totalMin, 17); // prep + cook when totalTime is missing
+      expect(r.sourceAuthor, 'Theo Brightwater');
+    });
+
+    test('two JSON-LD blocks, no @graph: servings from a wordy recipeYield, the rest kept as a note', () {
+      final r = parseHtml(fixture('spoonful_white_bean_hummus.html'), hummusUrl) as Recipe;
+      expect(r.servings, 6);
+      expect(r.notes, 'Yield: 6 Servings (Makes 1 ½ cups)');
+      expect(r.ingredientGroups.single.items, hasLength(7));
+      expect(r.steps, hasLength(3));
+    });
+
+    test('page without a recipe has no recipe data', () {
+      expect(parseHtml(fixture('pantrypage_about.html'), aboutUrl), isA<NoRecipeData>());
+    });
+
+    test('bot-wall page is recognised', () {
+      expect(looksLikeBotWall(fixture('botwall_challenge.html')), isTrue);
+    });
   });
 
   group('JSON-LD shapes', () {
@@ -235,24 +249,24 @@ void main() {
 
   group('fetch', () {
     test('end to end, as a mobile browser', () async {
-      final (web, adapter) = importer({hummusUrl: html(fixture('loveandlemons_hummus.html'))});
-      final r = ok(await web.importUrl(hummusUrl));
-      expect(r.title, 'BEST Hummus');
-      expect(r.sourceUrl, hummusUrl);
+      final (web, adapter) = importer({lentilUrl: html(fixture('pantrypage_lentil_soup.html'))});
+      final r = ok(await web.importUrl(lentilUrl));
+      expect(r.title, 'Cozy Red Lentil Soup');
+      expect(r.sourceUrl, lentilUrl);
       expect(adapter.requests.single.headers['User-Agent'], contains('Mobile'));
       expect(adapter.requests.where((q) => q.uri.path == '/robots.txt'), isEmpty);
     });
 
     test('http:// links are fetched over https', () async {
-      final (web, adapter) = importer({hummusUrl: html(fixture('loveandlemons_hummus.html'))});
-      ok(await web.importUrl('http://www.loveandlemons.com/hummus-recipe/'));
+      final (web, adapter) = importer({lentilUrl: html(fixture('pantrypage_lentil_soup.html'))});
+      ok(await web.importUrl('http://www.pantrypage.example/red-lentil-soup/'));
       expect(adapter.requests.single.uri.scheme, 'https');
     });
 
     test('follows redirects and records the final URL', () async {
       const short = 'https://example.test/r/hummus';
-      final (web, _) = importer({short: redirect(hummusUrl), hummusUrl: html(fixture('loveandlemons_hummus.html'))});
-      expect(ok(await web.importUrl(short)).sourceUrl, hummusUrl);
+      final (web, _) = importer({short: redirect(lentilUrl), lentilUrl: html(fixture('pantrypage_lentil_soup.html'))});
+      expect(ok(await web.importUrl(short)).sourceUrl, lentilUrl);
     });
 
     test('redirect loops stop', () async {
@@ -262,32 +276,32 @@ void main() {
     });
 
     test('size cap while streaming', () async {
-      final (web, _) = importer({hummusUrl: html(fixture('loveandlemons_hummus.html'))}, maxBytes: 10000);
-      final r = await web.importUrl(hummusUrl) as ResultFailed;
+      final (web, _) = importer({lentilUrl: html(fixture('pantrypage_lentil_soup.html'))}, maxBytes: 10000);
+      final r = await web.importUrl(lentilUrl) as ResultFailed;
       expect(r.reason, FailReason.tooLarge);
     });
 
     test('size cap from content-length', () async {
       final (web, _) = importer({
-        hummusUrl: html('<html></html>', headers: {'content-length': '${maxPageBytes + 1}'}),
+        lentilUrl: html('<html></html>', headers: {'content-length': '${maxPageBytes + 1}'}),
       });
-      expect((await web.importUrl(hummusUrl) as ResultFailed).reason, FailReason.tooLarge);
+      expect((await web.importUrl(lentilUrl) as ResultFailed).reason, FailReason.tooLarge);
     });
 
     test('HTTP errors keep their status', () async {
       final (web, _) = importer({});
-      final r = await web.importUrl(hummusUrl) as ResultFailed;
+      final r = await web.importUrl(lentilUrl) as ResultFailed;
       expect((r.reason, r.httpStatus), (FailReason.httpError, 404));
     });
 
     test('plain 5xx is an HTTP error, not a block', () async {
-      final (web, _) = importer({hummusUrl: status(503)});
-      expect((await web.importUrl(hummusUrl) as ResultFailed).detail, contains('HTTP 503'));
+      final (web, _) = importer({lentilUrl: status(503)});
+      expect((await web.importUrl(lentilUrl) as ResultFailed).detail, contains('HTTP 503'));
     });
 
     test('non-HTML is rejected', () async {
       final (web, _) = importer({
-        hummusUrl: (_) => ResponseBody.fromString(
+        lentilUrl: (_) => ResponseBody.fromString(
           '%PDF',
           200,
           headers: {
@@ -295,21 +309,21 @@ void main() {
           },
         ),
       });
-      final r = await web.importUrl(hummusUrl) as ResultFailed;
+      final r = await web.importUrl(lentilUrl) as ResultFailed;
       expect((r.reason, r.detail), (FailReason.notHtml, 'not an HTML page (application/pdf)'));
     });
 
     for (final type in [DioExceptionType.connectionError, DioExceptionType.receiveTimeout]) {
       test('${type.name} means unreachable', () async {
-        final (web, _) = importer({hummusUrl: fails(type)});
-        expect((await web.importUrl(hummusUrl) as ResultFailed).reason, FailReason.unreachable);
+        final (web, _) = importer({lentilUrl: fails(type)});
+        expect((await web.importUrl(lentilUrl) as ResultFailed).reason, FailReason.unreachable);
       });
     }
 
     test('cancel propagates as a DioException', () async {
-      final (web, _) = importer({hummusUrl: fails(DioExceptionType.cancel)});
+      final (web, _) = importer({lentilUrl: fails(DioExceptionType.cancel)});
       await expectLater(
-        web.importUrl(hummusUrl),
+        web.importUrl(lentilUrl),
         throwsA(isA<DioException>().having((e) => e.type, 'type', DioExceptionType.cancel)),
       );
     });
@@ -326,32 +340,32 @@ void main() {
   group('blocked sites', () {
     for (final code in [401, 402, 403, 429]) {
       test('HTTP $code is blocked', () async {
-        final (web, _) = importer({hummusUrl: status(code)});
-        final r = await web.importUrl(hummusUrl) as ResultBlocked;
-        expect((r.httpStatus, r.sourceUrl), (code, hummusUrl));
+        final (web, _) = importer({lentilUrl: status(code)});
+        final r = await web.importUrl(lentilUrl) as ResultBlocked;
+        expect((r.httpStatus, r.sourceUrl), (code, lentilUrl));
         expect(r.reason, contains('HTTP $code'));
       });
     }
 
     test('Cloudflare challenge header', () async {
-      final (web, _) = importer({hummusUrl: html(cfChallenge, status: 503, headers: {'cf-mitigated': 'challenge'})});
-      expect((await web.importUrl(hummusUrl) as ResultBlocked).httpStatus, 503);
+      final (web, _) = importer({lentilUrl: html(cfChallenge, status: 503, headers: {'cf-mitigated': 'challenge'})});
+      expect((await web.importUrl(lentilUrl) as ResultBlocked).httpStatus, 503);
     });
 
     test('bot-wall page with 200', () async {
-      final (web, _) = importer({hummusUrl: html(cfChallenge)});
-      final r = await web.importUrl(hummusUrl) as ResultBlocked;
+      final (web, _) = importer({lentilUrl: html(cfChallenge)});
+      final r = await web.importUrl(lentilUrl) as ResultBlocked;
       expect((r.httpStatus, r.reason), (200, 'bot-wall page'));
     });
 
     test('blocked after a redirect reports the final URL', () async {
       const short = 'https://example.test/r/hummus';
-      final (web, _) = importer({short: redirect(hummusUrl, 302), hummusUrl: status(403)});
-      expect((await web.importUrl(short) as ResultBlocked).sourceUrl, hummusUrl);
+      final (web, _) = importer({short: redirect(lentilUrl, 302), lentilUrl: status(403)});
+      expect((await web.importUrl(short) as ResultBlocked).sourceUrl, lentilUrl);
     });
 
     test('a normal page without a recipe is not a bot wall', () {
-      expect(looksLikeBotWall(fixture('loveandlemons_about.html')), isFalse);
+      expect(looksLikeBotWall(fixture('pantrypage_about.html')), isFalse);
     });
   });
 
@@ -359,7 +373,7 @@ void main() {
 
   group('LLM fallback', () {
     test('without a key: needs_ai_key', () async {
-      final (web, _) = importer({aboutUrl: html(fixture('loveandlemons_about.html'))});
+      final (web, _) = importer({aboutUrl: html(fixture('pantrypage_about.html'))});
       final r = await web.importUrl(aboutUrl);
       expect(r, isA<ResultNeedsAiKey>());
       expect((r as ResultNeedsAiKey).sourceUrl, aboutUrl);
@@ -374,7 +388,7 @@ void main() {
     });
 
     test('main text is capped', () {
-      final text = mainText(html_parser.parse(fixture('loveandlemons_about.html')), maxChars: 500);
+      final text = mainText(html_parser.parse(fixture('pantrypage_about.html')), maxChars: 500);
       expect(text.length, inInclusiveRange(1, 500));
     });
 
@@ -397,7 +411,7 @@ void main() {
     test('schema pages never call the LLM', () async {
       final (llm, llmCalls) = fakeLlm([]);
       final (web, _) = importer({});
-      final r = ok(await web.importHtml(hummusUrl, fixture('loveandlemons_hummus.html'), llm: llm));
+      final r = ok(await web.importHtml(lentilUrl, fixture('pantrypage_lentil_soup.html'), llm: llm));
       expect(r.extractionMethod, 'schema');
       expect(llmCalls.requests, isEmpty);
     });
@@ -405,7 +419,7 @@ void main() {
     test('bot walls are never sent to the LLM', () async {
       final (llm, llmCalls) = fakeLlm([]);
       final (web, _) = importer({});
-      expect(await web.importHtml(hummusUrl, cfChallenge, llm: llm), isA<ResultBlocked>());
+      expect(await web.importHtml(lentilUrl, cfChallenge, llm: llm), isA<ResultBlocked>());
       expect(llmCalls.requests, isEmpty);
     });
 

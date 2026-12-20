@@ -157,7 +157,7 @@ void main() {
   setUpAll(() => registerFallbackValue(CancelToken()));
 
   group('caption heuristic (ported)', () {
-    test('legacy cases', () {
+    test('original Python cases', () {
       expect(captionHasIngredients(info('ytdlp_youtube_short_caption.json')['description'] as String), isTrue);
       expect(captionHasIngredients(info('ytdlp_instagram_reel_short_caption.json')['description'] as String), isFalse);
       expect(captionHasIngredients('2 days ago I made this\nso good\n#dal'), isFalse);
@@ -188,7 +188,7 @@ void main() {
         Restriction.login,
       ),
       ('[Instagram] C0dEreel: Main webpage is locked behind the login page.', Restriction.login),
-      ('[instagram:user] priya.cooks: This account is private', Restriction.private),
+      ('[instagram:user] demo.kitchen: This account is private', Restriction.private),
       ("[youtube] abcDEF12345: Private video. Sign in if you've been granted access", Restriction.private),
       (
         '[youtube] abcDEF12345: Sign in to confirm your age. This video may be inappropriate for some users.',
@@ -246,7 +246,7 @@ void main() {
       final recipe = r.recipe;
       expect(recipe.extractionMethod, 'video');
       expect(recipe.sourcePlatform, 'youtube');
-      expect(recipe.sourceAuthor, '@priyacooks'); // from yt-dlp, not the model
+      expect(recipe.sourceAuthor, '@testkitchendemo'); // from yt-dlp, not the model
       expect(recipe.imageUrl, 'https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg');
       expect(recipe.sourceUrl, ytShort);
       expect(recipe.ingredientGroups.single.items.last.quantityMax, 3); // parsed by ingredients.dart
@@ -287,8 +287,8 @@ void main() {
             html(
               jsonEncode({
                 'title': 'Dal Tadka',
-                'author_name': 'Priya Cooks',
-                'author_url': 'https://www.youtube.com/@priyacooks',
+                'author_name': 'Test Kitchen Demo',
+                'author_url': 'https://www.youtube.com/@testkitchendemo',
                 'thumbnail_url': 'https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg',
               }),
             ),
@@ -299,7 +299,7 @@ void main() {
       );
       final r = await h.run(ytShort, gemini) as ResultOk;
       expect(h.mediaChats.single.media, isA<YoutubeMedia>());
-      expect(r.recipe.sourceAuthor, '@priyacooks');
+      expect(r.recipe.sourceAuthor, '@testkitchendemo');
       expect(r.recipe.imageUrl, 'https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg');
       expect(h.mediaChats.single.requests.single[1]['content'], contains('Video title: Dal Tadka'));
     });
@@ -323,8 +323,8 @@ void main() {
       final r = await h.run(igReel, gemini) as ResultOk;
       final media = h.mediaChats.single.media as InlineMedia;
       expect((media.mimeType, media.bytes.length), ('audio/m4a', 2000));
-      expect(h.mediaChats.single.requests.single[1]['content'], contains('Dal tadka in one pot'));
-      expect(r.recipe.sourceAuthor, 'priya.cooks'); // channel, since uploader_id isn't a handle
+      expect(h.mediaChats.single.requests.single[1]['content'], contains('One-pot dal tonight'));
+      expect(r.recipe.sourceAuthor, 'demo.kitchen'); // channel, since uploader_id isn't a handle
       expect(r.recipe.sourcePlatform, 'instagram');
       expect(h.bridge.cleaned, hasLength(1));
       verifyNever(() => h.files.upload(any(), any(), cancelToken: any(named: 'cancelToken')));
@@ -405,7 +405,7 @@ void main() {
       final h = Harness(FakeBridge(meta: info('ytdlp_instagram_reel_short_caption.json')));
       expect(await h.run(igReel, openRouter), isA<ResultOk>());
       expect(h.bridge.calls, isNot(contains('downloadAudio')));
-      expect(h.textChats.single.requests.single[1]['content'], contains('Dal tadka in one pot'));
+      expect(h.textChats.single.requests.single[1]['content'], contains('One-pot dal tonight'));
     });
 
     test('non-Gemini provider, caption has no recipe: says audio needs Gemini', () async {

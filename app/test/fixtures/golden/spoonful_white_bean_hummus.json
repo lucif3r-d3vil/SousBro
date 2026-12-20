@@ -1,0 +1,109 @@
+{
+  "url": "https://www.spoonful.example/recipes/lemony-white-bean-hummus/",
+  "recipe": {
+    "title": "Lemony White Bean Hummus",
+    "description": "A smooth hummus made with white beans instead of chickpeas.",
+    "servings": 6.0,
+    "prep_min": 10,
+    "cook_min": null,
+    "total_min": 10,
+    "ingredient_groups": [
+      {
+        "name": null,
+        "items": [
+          {
+            "raw": "1 (15 oz) can white beans, drained",
+            "quantity": 1.0,
+            "quantity_max": null,
+            "unit": "can",
+            "item": "white beans",
+            "note": "15 oz; drained"
+          },
+          {
+            "raw": "¼ cup tahini",
+            "quantity": 0.25,
+            "quantity_max": null,
+            "unit": "cup",
+            "item": "tahini",
+            "note": null
+          },
+          {
+            "raw": "3 tablespoons fresh lemon juice",
+            "quantity": 3.0,
+            "quantity_max": null,
+            "unit": "tbsp",
+            "item": "fresh lemon juice",
+            "note": null
+          },
+          {
+            "raw": "1 small garlic clove",
+            "quantity": 1.0,
+            "quantity_max": null,
+            "unit": "clove",
+            "item": "garlic",
+            "note": "small"
+          },
+          {
+            "raw": "2 to 3 tablespoons ice water",
+            "quantity": 2.0,
+            "quantity_max": 3.0,
+            "unit": "tbsp",
+            "item": "ice water",
+            "note": null
+          },
+          {
+            "raw": "3/4 teaspoon fine sea salt",
+            "quantity": 0.75,
+            "quantity_max": null,
+            "unit": "tsp",
+            "item": "fine sea salt",
+            "note": null
+          },
+          {
+            "raw": "2 tbsp olive oil, plus more to serve",
+            "quantity": 2.0,
+            "quantity_max": null,
+            "unit": "tbsp",
+            "item": "olive oil",
+            "note": "plus more; to serve"
+          }
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "text": "Blend the beans, tahini, lemon juice and garlic until smooth.",
+        "timer_sec": null
+      },
+      {
+        "text": "With the blender running, add ice water a spoonful at a time.",
+        "timer_sec": null
+      },
+      {
+        "text": "Season with salt and drizzle with olive oil.",
+        "timer_sec": null
+      }
+    ],
+    "tags": [
+      "hummus",
+      "white beans",
+      "dip"
+    ],
+    "cuisine": "Middle Eastern",
+    "meal_type": "Appetizer",
+    "diet": [],
+    "nutrition": {
+      "kcal": 138.0,
+      "protein_g": 4.2,
+      "carbs_g": null,
+      "fat_g": 8.0
+    },
+    "image_url": "https://www.spoonful.example/img/white-bean-hummus.jpg",
+    "source_url": "https://www.spoonful.example/recipes/lemony-white-bean-hummus/",
+    "source_author": "Ines Okonkwo-Hale",
+    "source_platform": "spoonful.example",
+    "language": "en",
+    "notes": "Yield: 6 Servings (Makes 1 ½ cups)",
+    "deleted_at": null
+  }
+}

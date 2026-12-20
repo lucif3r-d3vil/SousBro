@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sousbro/import/ingredients.dart';
 
-/// Every case in ingredient_cases.json was produced by the legacy Python parser. The Dart port
+/// Every case in ingredient_cases.json was produced by the original Python parser. The Dart port
 /// must give exactly the same fields, which proves the two implementations behave the same.
 void main() {
   final doc = jsonDecode(File('test/fixtures/ingredient_cases.json').readAsStringSync()) as Map<String, dynamic>;

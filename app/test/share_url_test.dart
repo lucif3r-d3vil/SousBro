@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sousbro/import/share_url.dart';
 
 void main() {
-  // Same cases as legacy/server/tests/test_video.py.
+  // Same cases as the Python server's tests/test_video.py.
   group('detectVideoPlatform', () {
     const cases = {
       'https://www.youtube.com/shorts/abcDEF12345': VideoPlatform.youtube,
@@ -18,9 +18,9 @@ void main() {
       'https://www.facebook.com/cookpage/videos/123/': VideoPlatform.facebook,
       'https://www.facebook.com/reel/123': VideoPlatform.facebook,
       'https://fb.watch/abc123/': VideoPlatform.facebook,
-      'https://www.loveandlemons.com/hummus-recipe/': null,
-      'https://www.youtube.com/@priyacooks': null,
-      'https://www.instagram.com/priya.cooks/': null,
+      'https://www.pantrypage.example/red-lentil-soup/': null,
+      'https://www.youtube.com/@testkitchendemo': null,
+      'https://www.instagram.com/demo.kitchen/': null,
       'https://notyoutube.com/watch?v=x': null,
       'ftp://youtube.com/watch?v=x': null,
     };
@@ -39,7 +39,7 @@ void main() {
       'https://www.youtube.com/shorts/abcDEF12345?si=XyZ#comments': 'https://www.youtube.com/shorts/abcDEF12345',
       'https://www.facebook.com/watch/?v=123': 'https://www.facebook.com/watch/?v=123',
       // New on the device: common trackers are dropped from every link, other params stay.
-      'https://www.loveandlemons.com/hummus-recipe/?utm_source=pin': 'https://www.loveandlemons.com/hummus-recipe/',
+      'https://www.pantrypage.example/red-lentil-soup/?utm_source=pin': 'https://www.pantrypage.example/red-lentil-soup/',
       'https://blog.example/dal?fbclid=abc&page=2&utm_campaign=x#recipe': 'https://blog.example/dal?page=2#recipe',
       'https://blog.example/dal': 'https://blog.example/dal',
       '  https://blog.example/dal?q=a%20b  ': 'https://blog.example/dal?q=a%20b',

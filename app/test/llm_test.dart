@@ -51,12 +51,12 @@ Route errorReply(int code, String body) => (_) => ResponseBody.fromString(body, 
 List<Map<String, dynamic>> bodies(FakeAdapter a) => [for (final r in a.requests) jsonBody(r)];
 
 void main() {
-  group('prompts are the legacy prompts, verbatim', () {
+  group('prompts match the original Python prompts, verbatim', () {
     final legacy = jsonDecode(fixture('llm_prompts.json')) as Map<String, dynamic>;
 
     test('system prompt and version', () {
       expect(systemPrompt, legacy['system']);
-      // extract-v2 = legacy extract-v1 web prompt (unchanged) + the video prompt.
+      // extract-v2 = the original extract-v1 web prompt (unchanged) + the video prompt.
       expect(legacy['prompt_version'], 'extract-v1');
       expect(promptVersion, 'extract-v2');
     });
