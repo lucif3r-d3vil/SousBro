@@ -43,6 +43,31 @@ upgrade: bump it, build, then import a YouTube Short and an Instagram reel on a 
   turns that off by default.
 - Native libs are extracted on install (`useLegacyPackaging`), as the library requires.
 
+## Release builds
+
+Release APKs are signed with a key that never enters the repo. Create a properties file anywhere
+outside the repo:
+
+```properties
+storeFile=/path/to/your-release.jks
+storePassword=...
+keyAlias=...
+keyPassword=...
+```
+
+(`storeFile` may also be relative to the properties file.) Then build with the env var pointing at it:
+
+```bash
+SOUSBRO_KEY_PROPERTIES=/path/to/your-key.properties flutter build apk --release --split-per-abi
+```
+
+Without `SOUSBRO_KEY_PROPERTIES`, Gradle looks for `android/key.properties` (git-ignored). If neither
+exists, release builds are signed with the **debug key** and Gradle prints a warning: fine for CI and
+local testing, never for publishing. `*.jks`, `*.keystore` and `key.properties` are git-ignored.
+
+R8 (minify and resource shrinking) is off for release builds: youtubedl-android ships no keep rules
+and relies on reflection and JNI.
+
 ## Share to import
 
 `ShareImportActivity` receives `text/plain` shares and runs the `shareMain` Dart entry point in a

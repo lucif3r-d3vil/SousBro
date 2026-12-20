@@ -35,3 +35,9 @@ cookies.txt
 
 # Pages with their JSON-LD stripped, for manual LLM testing (see docs/testing.md)
 *-no-jsonld.html
+
+# Signing keys and their settings: never commit
+*.jks
+*.keystore
+key.properties
+*-key.properties

@@ -1,7 +1,25 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// Release signing. The key settings (storeFile, storePassword, keyAlias, keyPassword) live outside
+// the repo: point SOUSBRO_KEY_PROPERTIES at them, or put a git-ignored android/key.properties here.
+// Without either, release builds are signed with the debug key (fine for CI and local testing, not
+// for publishing). See app/README.md "Release builds".
+val releaseKeyFile: File? = (System.getenv("SOUSBRO_KEY_PROPERTIES")?.takeIf { it.isNotBlank() }
+    ?.let { file(it.replaceFirst(Regex("^~"), System.getProperty("user.home"))) }
+    ?: rootProject.file("key.properties"))
+    .takeIf { it.isFile }
+val releaseKey = releaseKeyFile?.let { f -> Properties().apply { f.inputStream().use { load(it) } } }
+if (releaseKey == null) {
+    logger.warn(
+        "\n*** SousBro: no release key (SOUSBRO_KEY_PROPERTIES or android/key.properties). " +
+            "Release builds are signed with the DEBUG key: do not publish them. ***\n",
+    )
 }
 
 android {
@@ -40,11 +58,27 @@ android {
         }
     }
 
+    signingConfigs {
+        if (releaseKey != null) {
+            create("release") {
+                // storeFile is resolved relative to the properties file, so it can sit next to it.
+                storeFile = releaseKeyFile!!.parentFile.resolve(
+                    releaseKey.getProperty("storeFile").replaceFirst(Regex("^~"), System.getProperty("user.home")),
+                )
+                storePassword = releaseKey.getProperty("storePassword")
+                keyAlias = releaseKey.getProperty("keyAlias")
+                keyPassword = releaseKey.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (releaseKey != null) "release" else "debug")
+            // R8 is off: youtubedl-android ships no keep rules and parses JSON with Jackson
+            // (reflection), and its Python runs via JNI/ProcessBuilder. Revisit with keep rules.
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 }
