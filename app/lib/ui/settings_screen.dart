@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../import/background_import.dart';
 import '../providers.dart';
 import '../import/video/video_bridge.dart';
 import '../settings/ai_settings.dart';
@@ -228,6 +229,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const Divider(height: 48),
           const _VideoEngineSection(),
+          const Divider(height: 48),
+          Text('Reliable imports', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 4),
+          Text(
+            "On Xiaomi/HyperOS and some other phones, set SousBro's battery usage to 'No restrictions' "
+            "so imports aren't cut off.",
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () => (ref.read(backgroundImportProvider) ?? BackgroundImport()).openAppSettings(),
+            icon: const Icon(Icons.battery_saver_outlined, size: 18),
+            label: const Text('Open app settings'),
+          ),
           const Divider(height: 48),
           ListTile(
             contentPadding: EdgeInsets.zero,

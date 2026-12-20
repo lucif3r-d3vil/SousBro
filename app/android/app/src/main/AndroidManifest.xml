@@ -1,5 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- In-app imports run under a dataSync foreground service so switching apps doesn't cut them off. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application
         android:label="SousBro"
         android:name="${applicationName}"
@@ -32,6 +36,10 @@
                 <data android:scheme="sousbro" android:host="open"/>
             </intent-filter>
         </activity>
+        <service
+            android:name=".ImportForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <!-- Share-to-import: a transparent window over the app that shared the link. -->
         <activity
             android:name=".ShareImportActivity"

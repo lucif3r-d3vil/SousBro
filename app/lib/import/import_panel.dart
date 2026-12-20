@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../data/recipe.dart';
 import '../providers.dart';
+import 'background_import.dart';
 import '../settings/ai_settings.dart';
 import 'import_service.dart';
 
@@ -26,11 +28,16 @@ class ImportPanel extends ConsumerStatefulWidget {
     required this.successBuilder,
     required this.onOpenSettings,
     this.saveOnSuccess = true,
+    this.keepAliveInBackground = false,
   });
 
   final String url;
   final VoidCallback onClose;
   final bool saveOnSuccess;
+
+  /// Runs the import under the app's foreground service ([backgroundImportProvider]), so it
+  /// survives the user switching apps. The app's paste flow sets this; the share sheet doesn't.
+  final bool keepAliveInBackground;
 
   /// Opens the AI settings (the share sheet hands over to the app for this).
   final VoidCallback onOpenSettings;
@@ -46,6 +53,7 @@ class _ImportPanelState extends ConsumerState<ImportPanel> {
   ImportState _state = const ImportStarting();
   Recipe? _saved;
   String? _saveError;
+  BackgroundImport? _background;
 
   @override
   void initState() {
@@ -63,13 +71,31 @@ class _ImportPanelState extends ConsumerState<ImportPanel> {
       _saveError = null;
     });
     _sub = run.states.listen(_onState);
+    if (widget.keepAliveInBackground) {
+      _background = ref.read(backgroundImportProvider);
+      unawaited(_background?.start(_host, onCancel: run.cancel));
+    }
+  }
+
+  String get _host => Uri.tryParse(widget.url)?.host.replaceFirst('www.', '') ?? widget.url;
+
+  /// Ends the foreground service. If the user is in another app, leaves a tappable notification.
+  void _finishBackground({String? title, String text = ''}) {
+    final bg = _background;
+    if (bg == null) return;
+    _background = null;
+    final away = WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;
+    unawaited(bg.finish(title: away ? title : null, text: text));
   }
 
   Future<void> _onState(ImportState s) async {
     if (!mounted) return;
     setState(() => _state = s);
     switch (s) {
+      case ImportInProgress():
+        unawaited(_background?.update(_stageText(s)));
       case ImportSucceeded(:final recipe):
+        _finishBackground(title: 'Recipe ready to review', text: recipe.title);
         if (!widget.saveOnSuccess) {
           setState(() => _saved = recipe);
           return;
@@ -80,7 +106,10 @@ class _ImportPanelState extends ConsumerState<ImportPanel> {
         } on Object catch (e) {
           if (mounted) setState(() => _saveError = '$e');
         }
+      case ImportFailed(:final message):
+        _finishBackground(title: "Couldn't import the recipe", text: message);
       case ImportCancelled():
+        _finishBackground();
         widget.onClose();
       default:
         break;
@@ -89,6 +118,7 @@ class _ImportPanelState extends ConsumerState<ImportPanel> {
 
   @override
   void dispose() {
+    _finishBackground();
     _run?.cancel();
     _sub?.cancel();
     super.dispose();
@@ -97,7 +127,7 @@ class _ImportPanelState extends ConsumerState<ImportPanel> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final host = Uri.tryParse(widget.url)?.host.replaceFirst('www.', '') ?? widget.url;
+    final host = _host;
 
     if (_saved case final saved?) return widget.successBuilder(context, saved);
     if (_saveError != null) {
@@ -223,8 +253,25 @@ class _ImportFailureViewState extends State<ImportFailureView> {
                 color: theme.colorScheme.surfaceContainerHighest,
                 borderRadius: BorderRadius.circular(8),
               ),
-              constraints: const BoxConstraints(maxHeight: 160),
-              child: SingleChildScrollView(child: SelectableText(detail, style: theme.textTheme.bodySmall)),
+              constraints: const BoxConstraints(maxHeight: 280),
+              child: Scrollbar(
+                thumbVisibility: true,
+                child: SingleChildScrollView(child: SelectableText(detail, style: theme.textTheme.bodySmall)),
+              ),
+            ),
+          if (_showDetail)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: detail));
+                  if (context.mounted) {
+                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('Details copied')));
+                  }
+                },
+                icon: const Icon(Icons.copy, size: 16),
+                label: const Text('Copy details'),
+              ),
             ),
         ],
         const SizedBox(height: 16),

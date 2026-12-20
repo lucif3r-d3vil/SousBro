@@ -111,7 +111,8 @@ Rules:
 4. Prompts live in `lib/import/llm/prompts.dart`. Change them deliberately and bump `promptVersion`.
 5. Every import ends on an editable review screen in the app. Never auto-save without letting the user fix it. The share sheet is the one exception: it saves right away and offers "Review", which opens the same editor.
 6. Video import uses youtubedl-android. It breaks often, so its version is pinned in one place (`youtubedlAndroidVersion`), yt-dlp self-updates weekly (Settings toggle; `--dart-define=SOUSBRO_FDROID=true` defaults it off), and every path falls back to the caption. Order: caption with ingredients → caption only; YouTube on Gemini → the URL; clips up to 5 min → the highest-resolution video-only stream ≤480p (else the smallest above) plus the smallest audio-only stream (two parts, no merging), or the muxed file chosen the same way, so Gemini reads on-screen text and speech (MEDIUM resolution up to 3 min, else LOW, 1 fps); longer videos or failed clips → audio only. Media goes to Gemini's native API (inline up to 10 MB total, Files API above, deleted right after). Every AI call is traced for Details with URLs cut to host + path and never the key or media bytes. Other providers get the caption only.
-7. Instagram needs the user's own login (a WebView sign-in, later). Never hardcode credentials or commit cookies.
+7. In-app imports run under a `dataSync` foreground service (`ImportForegroundService.kt`, `lib/import/background_import.dart`) with an "Importing recipe…" notification and Cancel, so switching apps doesn't cut the network. A dropped connection (abort/reset) during a Gemini upload or generate is retried once; nothing else is.
+8. Instagram needs the user's own login (a WebView sign-in, later). Never hardcode credentials or commit cookies.
 
 ## Deleting recipes
 

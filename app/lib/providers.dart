@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'data/db/database.dart';
 import 'data/image_store.dart';
 import 'data/recipe.dart';
+import 'import/background_import.dart';
 import 'import/import_service.dart';
 import 'import/video/video_bridge.dart';
 import 'import/video/video_engine.dart';
@@ -26,6 +27,9 @@ final apiKeyStoreProvider = Provider<ApiKeyStore>((ref) => SecureApiKeyStore());
 final settingsDioProvider = Provider<Dio>(
   (ref) => Dio(BaseOptions(connectTimeout: const Duration(seconds: 10), receiveTimeout: const Duration(seconds: 20))),
 );
+
+/// The app's foreground-service hook for in-app imports (null in the share sheet and in tests).
+final backgroundImportProvider = Provider<BackgroundImport?>((ref) => null);
 
 final webImporterProvider = Provider<WebImporter>((ref) => WebImporter());
 

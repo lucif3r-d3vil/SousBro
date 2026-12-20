@@ -260,6 +260,7 @@ class _PasteLinkFlowState extends State<_PasteLinkFlow> {
         onClose: widget.onClose,
         onOpenSettings: widget.onOpenSettings,
         saveOnSuccess: false,
+        keepAliveInBackground: true,
         successBuilder: (context, imported) {
           // Hand over to the review screen once the frame is done.
           WidgetsBinding.instance.addPostFrameCallback((_) => widget.onReview(imported));

@@ -7,5 +7,6 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         VideoBridge.register(flutterEngine, this)
+        ImportForegroundService.register(flutterEngine, this)
     }
 }
