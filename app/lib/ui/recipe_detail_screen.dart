@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../data/recipe.dart';
+import '../data/recipe_actions.dart';
 import '../providers.dart';
 import '../theme/brand.dart';
 import 'format.dart';
@@ -21,7 +23,7 @@ class RecipeDetailScreen extends ConsumerWidget {
         appBar: AppBar(),
         body: Center(child: Text("Couldn't load this recipe: $e")),
       ),
-      data: (r) => r == null
+      data: (r) => r == null || r.deletedAt != null
           ? Scaffold(
               appBar: AppBar(),
               body: const Center(child: Text('This recipe is no longer on this device.')),
@@ -31,12 +33,51 @@ class RecipeDetailScreen extends ConsumerWidget {
   }
 }
 
-class _RecipeView extends StatelessWidget {
+enum _Action { duplicate, delete }
+
+class _RecipeView extends ConsumerWidget {
   const _RecipeView({required this.recipe});
   final Recipe recipe;
 
+  Future<void> _duplicate(BuildContext context, WidgetRef ref) async {
+    final copy = await duplicateRecipe(ref.read(databaseProvider), ref.read(imageStoreProvider), recipe);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Duplicated')));
+    context.pushReplacement('/recipe/${copy.id}');
+  }
+
+  Future<void> _delete(BuildContext context, WidgetRef ref) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Delete this recipe?'),
+        content: Text('"${recipe.title}" will be removed from this device.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    final db = ref.read(databaseProvider);
+    final messenger = ScaffoldMessenger.of(context);
+    await db.setDeleted(recipe.id, DateTime.now().toUtc());
+    if (!context.mounted) return;
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go('/');
+    }
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('Deleted "${recipe.title}"'),
+        action: SnackBarAction(label: 'Undo', onPressed: () => db.setDeleted(recipe.id, null)),
+      ),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final r = recipe;
     final meta = [
@@ -49,10 +90,27 @@ class _RecipeView extends StatelessWidget {
           SliverAppBar(
             pinned: true,
             expandedHeight: 260,
+            actions: [
+              IconButton(
+                icon: const Icon(Icons.edit_outlined),
+                tooltip: 'Edit',
+                onPressed: () => context.push('/recipe/${r.id}/edit'),
+              ),
+              PopupMenuButton<_Action>(
+                onSelected: (a) => switch (a) {
+                  _Action.duplicate => _duplicate(context, ref),
+                  _Action.delete => _delete(context, ref),
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: _Action.duplicate, child: Text('Duplicate')),
+                  PopupMenuItem(value: _Action.delete, child: Text('Delete')),
+                ],
+              ),
+            ],
             flexibleSpace: FlexibleSpaceBar(
               background: Hero(
                 tag: 'recipe-image-${r.id}',
-                child: RecipeImage(url: r.imageUrl, iconSize: 64),
+                child: RecipeImage(url: r.imageUrl, imagePath: r.imagePath, iconSize: 64),
               ),
             ),
           ),

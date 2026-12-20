@@ -92,7 +92,7 @@ class _RecipeCard extends StatelessWidget {
               height: 104,
               child: Hero(
                 tag: 'recipe-image-${recipe.id}',
-                child: RecipeImage(url: recipe.imageUrl),
+                child: RecipeImage(url: recipe.imageUrl, imagePath: recipe.imagePath),
               ),
             ),
             Expanded(
@@ -201,9 +201,9 @@ Future<void> showPasteLinkSheet(BuildContext context) async {
       padding: EdgeInsets.fromLTRB(24, 0, 24, 24 + MediaQuery.viewInsetsOf(sheetContext).bottom),
       child: _PasteLinkFlow(
         initialUrl: initial,
-        onOpen: (id) {
+        onReview: (recipe) {
           Navigator.of(sheetContext).pop();
-          context.push('/recipe/$id');
+          context.push('/review', extra: recipe);
         },
         onOpenSettings: () {
           Navigator.of(sheetContext).pop();
@@ -218,12 +218,14 @@ Future<void> showPasteLinkSheet(BuildContext context) async {
 class _PasteLinkFlow extends StatefulWidget {
   const _PasteLinkFlow({
     required this.initialUrl,
-    required this.onOpen,
+    required this.onReview,
     required this.onOpenSettings,
     required this.onClose,
   });
   final String initialUrl;
-  final void Function(String recipeId) onOpen;
+
+  /// The imported recipe, not saved yet: the review screen saves it.
+  final void Function(Recipe recipe) onReview;
   final VoidCallback onOpenSettings;
   final VoidCallback onClose;
 
@@ -257,9 +259,10 @@ class _PasteLinkFlowState extends State<_PasteLinkFlow> {
         url: url,
         onClose: widget.onClose,
         onOpenSettings: widget.onOpenSettings,
-        successBuilder: (context, saved) {
-          // Hand over to the recipe page once the frame is done.
-          WidgetsBinding.instance.addPostFrameCallback((_) => widget.onOpen(saved.id));
+        saveOnSuccess: false,
+        successBuilder: (context, imported) {
+          // Hand over to the review screen once the frame is done.
+          WidgetsBinding.instance.addPostFrameCallback((_) => widget.onReview(imported));
           return const SizedBox(height: 120, child: Center(child: Icon(Icons.check_circle_outline, size: 48)));
         },
       );
