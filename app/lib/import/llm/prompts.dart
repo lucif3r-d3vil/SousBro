@@ -1,4 +1,4 @@
-/// Prompts for LLM recipe extraction, ported verbatim from legacy/server/sousbro/llm/prompts.py.
+/// Prompts for LLM recipe extraction, ported verbatim from the Python server's sousbro/llm/prompts.py.
 /// Bump [promptVersion] whenever the wording changes.
 ///
 /// extract-v2: adds [videoSystemPrompt] for video import (caption, plus audio or a YouTube link).

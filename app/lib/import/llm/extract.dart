@@ -1,5 +1,5 @@
 /// LLM extraction: page text -> Recipe, validated and grounded in the source.
-/// Port of legacy/server/sousbro/llm/extract.py.
+/// Port of the Python server's sousbro/llm/extract.py.
 library;
 
 import 'dart:convert';

@@ -1,4 +1,4 @@
-/// Video import on the phone. Port of legacy/server/sousbro/importers/video.py, with Gemini
+/// Video import on the phone. Port of the Python server's sousbro/importers/video.py, with Gemini
 /// reading the audio instead of an on-device transcriber.
 ///
 /// 1. No AI key: needs_ai_key, before touching the network.

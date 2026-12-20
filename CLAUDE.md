@@ -35,10 +35,9 @@ sousbro/
 │   │   ├── theme/            # brand tokens
 │   │   └── ui/               # screens
 │   └── test/
-│       └── fixtures/         # saved HTML, golden JSON, ingredient_cases.json
-├── legacy/                   # old Python server, reference for the Dart port only (see legacy/README.md)
+│       └── fixtures/         # synthetic pages, golden JSON, ingredient_cases.json (see docs/testing.md)
 ├── branding/                 # official logo + icons (Buddy Toque), see Branding
-├── docs/                     # BACKLOG.md and other docs
+├── docs/                     # BACKLOG.md, testing.md
 └── CLAUDE.md
 ```
 
@@ -62,7 +61,7 @@ The official logo is **Buddy Toque**: a smiling chef hat on a tomato rounded squ
 
 - **App icon and splash:** generate them with `flutter_launcher_icons` and `flutter_native_splash`, using the config in `branding/README.md` (sources: `branding/png/mark-1024.png`, `branding/ios/AppIcon-1024.png`, `branding/android/mipmap-xxxhdpi/ic_launcher_foreground.png` + `ic_launcher_monochrome.png`, `branding/android/drawable-xxxhdpi/splash_icon.png`). Adaptive icon background `#F2542D`.
 - **In-app logo:** use `flutter_svg` with `branding/svg/mark.svg` (icon), `svg/wordmark.svg` or `svg/wordmark-dark.svg` (name), and `svg/lockup-horizontal*.svg` (headers, About screen). Copy the ones you need into `app/assets/branding/` and register them in `pubspec.yaml`.
-- **Web/PWA and server UI:** use `branding/web/` (favicon.ico, favicon.svg, icon-192/512, icon-maskable-512, apple-touch-icon).
+- **Web/PWA:** use `branding/web/` (favicon.ico, favicon.svg, icon-192/512, icon-maskable-512, apple-touch-icon).
 - **README and store listings:** use `branding/svg/lockup-horizontal.svg` and `branding/store/*`.
 - **Theme tokens:** these come from `branding/tokens.json`. Define them once in `app/lib/theme/brand.dart` and reference them everywhere:
   - Tomato `#F2542D` (primary), Tomato-on-dark `#FF7A55`, Charcoal `#1E1B18` (text, dark background), Cream `#FFF8EE` (light background), Herb `#23744A` (success, tags).
@@ -148,7 +147,8 @@ adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
 ## Conventions
 
 - Small, focused changes. One feature or fix per commit, using Conventional Commits (`feat:`, `fix:`, `chore:`).
-- Write or update tests with every importer change. Use saved fixtures in `app/test/fixtures/` and mocked dio, and never hit live sites in tests.
+- Write or update tests with every importer change. Use fixtures in `app/test/fixtures/` and mocked dio, and never hit live sites in tests.
+- Fixtures are synthetic: invented recipes on invented `.example` sites. Never commit pages, captions or metadata copied from real sites. Golden files are regenerated with `UPDATE_GOLDENS=1` (see docs/testing.md).
 - No secrets in code. API keys come from the user at runtime and live only in `flutter_secure_storage`.
 - Keep imports self-contained. Temp media lives in the app's cache dir and is deleted after every import.
 - Don't leave stray `.bak`, temp or scratch files in the repo. Clean them up before finishing a task.

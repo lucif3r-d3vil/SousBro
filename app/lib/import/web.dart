@@ -1,6 +1,6 @@
 /// Web importer: fetch a recipe page on the phone and map its schema.org data to a Recipe.
 ///
-/// Port of legacy/server/sousbro/importers/web.py. Pipeline: validate URL (https only) ->
+/// Port of the Python server's sousbro/importers/web.py. Pipeline: validate URL (https only) ->
 /// fetch like a mobile browser (timeout, 5 MB cap, redirects) -> schema.org JSON-LD, then
 /// microdata -> Recipe. No recipe data -> bot-wall check -> LLM fallback on the main text
 /// (needs the user's key). The fetch is user-initiated, one page, like a browser: no

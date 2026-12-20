@@ -1,5 +1,5 @@
 /// yt-dlp error text -> what happened. Port of `classify_ytdlp_error` in
-/// legacy/server/sousbro/importers/video.py.
+/// the Python server's sousbro/importers/video.py.
 library;
 
 /// Why a platform won't show this video to the phone. Becomes a `blocked` result.

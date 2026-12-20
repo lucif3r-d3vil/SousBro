@@ -1,5 +1,5 @@
 /// Readable main text of a page, for the LLM fallback. Port of `main_text` in
-/// legacy/server/sousbro/importers/web.py (same tags, selectors and limits).
+/// the Python server's sousbro/importers/web.py (same tags, selectors and limits).
 library;
 
 import 'package:html/dom.dart';

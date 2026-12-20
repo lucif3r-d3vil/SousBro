@@ -1,5 +1,5 @@
 /// Share-link cleanup and video-link detection. Port of `detect_platform` / `clean_share_url`
-/// in legacy/server/sousbro/importers/video.py, plus common tracking params on every link.
+/// in the Python server's sousbro/importers/video.py, plus common tracking params on every link.
 library;
 
 enum VideoPlatform {
@@ -22,7 +22,7 @@ const _shortlinkHosts = {'youtu.be', 'fb.watch', 'vm.tiktok.com', 'vt.tiktok.com
 
 /// Query params worth keeping on video share links. Everything else (?igsh=, ?si=, ?_t=...) is
 /// tracking and is dropped, so the stored source_url is clean. Facebook links keep their params
-/// (minus the common trackers below), as the legacy server did.
+/// (minus the common trackers below), as the original Python server did.
 const _keepParams = {
   VideoPlatform.youtube: {'v', 't'},
   VideoPlatform.instagram: <String>{},

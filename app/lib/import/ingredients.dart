@@ -1,6 +1,6 @@
 /// Deterministic ingredient-line parser: raw text -> quantity / quantityMax / unit / item / note.
 ///
-/// A line-by-line port of legacy/server/sousbro/postprocess/ingredients.py. Both are checked
+/// A line-by-line port of the Python server's sousbro/postprocess/ingredients.py. Both are checked
 /// against the same cases (test/fixtures/ingredient_cases.json). Rule-based on purpose: scaling
 /// depends on these numbers, so the same input must always give the same output. `raw` is never
 /// changed. When a line can't be parsed, the structured fields stay empty and `item` is the raw text.
