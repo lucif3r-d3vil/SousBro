@@ -145,12 +145,9 @@ def _split_item_and_note(text: str) -> tuple[str, str]:
     for j in range(1, len(parts)):
         part = parts[j].strip()
         words = _CONJUNCTION_RE.sub(" ", part).split()
-        # List elements are short and aren't preparation words ("peeled", "thinly sliced").
-        if (
-            not words
-            or len(words) > 4
-            or any(_PREP_WORD_RE.match(w) for w in (words[0], words[-1]))
-        ):
+        # List elements are short and don't end in a preparation word ("peeled",
+        # "skin and bones removed"). Only the last word counts: "smoked paprika" is a list item.
+        if not words or len(words) > 4 or _PREP_WORD_RE.match(words[-1]):
             break
         # "A, B, or C" (conjunction leads the 3rd+ part) or "A, B and C" (inside the part)
         conj = _CONJUNCTION_RE.search(part)
