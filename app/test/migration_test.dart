@@ -29,7 +29,9 @@ void main() {
       "VALUES ('r1', 'Old dal', '[\"lentils\"]', '[]', 'https://site.example/dal.jpg', 'https://site.example/dal', "
       "'llm', '2026-01-02T03:04:05.000Z', '2026-01-02T03:04:05.000Z')",
     );
-    await old.customStatement("INSERT INTO ingredient_groups (id, recipe_id, position, name) VALUES (1, 'r1', 0, NULL)");
+    await old.customStatement(
+      "INSERT INTO ingredient_groups (id, recipe_id, position, name) VALUES (1, 'r1', 0, NULL)",
+    );
     await old.customStatement(
       "INSERT INTO ingredients (group_id, position, raw, quantity, unit, item) "
       "VALUES (1, 0, '1 cup toor dal', 1.0, 'cup', 'toor dal')",
