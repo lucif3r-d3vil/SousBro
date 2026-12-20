@@ -124,6 +124,7 @@ class ImportForegroundService : Service() {
                     }
                     relay(outcome, id, null)
                 }
+                "dropped" -> relay("cancelled", id, null) // a waiting job was cancelled
                 "idle" -> stopIfIdle()
             }
             result.success(null)

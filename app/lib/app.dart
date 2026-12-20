@@ -8,6 +8,7 @@ import 'ui/editor/edit_recipe_route.dart';
 import 'ui/import_result_screen.dart';
 import 'ui/recipe_detail_screen.dart';
 import 'ui/recipes_list_screen.dart';
+import 'ui/imports_screen.dart';
 import 'ui/settings_screen.dart';
 
 /// `sousbro://open/<path>` links arrive here as `/<path>` (see AndroidManifest). Import
@@ -33,6 +34,7 @@ final router = GoRouter(
           path: 'import/:id',
           builder: (_, state) => ImportResultScreen(importId: state.pathParameters['id']!),
         ),
+        GoRoute(path: 'imports', builder: (_, _) => const ImportsScreen()),
         GoRoute(path: 'settings', builder: (_, _) => const SettingsScreen()),
       ],
     ),

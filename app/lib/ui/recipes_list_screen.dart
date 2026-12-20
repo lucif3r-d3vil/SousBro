@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../data/recipe.dart';
 import '../import/import_panel.dart';
 import '../providers.dart';
+import 'imports_screen.dart';
 import '../theme/brand.dart';
 import 'format.dart';
 import 'recipe_image.dart';
@@ -33,6 +34,7 @@ class _RecipesListScreenState extends ConsumerState<RecipesListScreen> {
           semanticsLabel: 'SousBro',
         ),
         actions: [
+          const ImportsButton(),
           IconButton(
             tooltip: 'Settings',
             icon: const Icon(Icons.settings_outlined),
@@ -212,11 +214,7 @@ Future<void> showPasteLinkSheet(BuildContext context) async {
 }
 
 class _PasteLinkFlow extends StatefulWidget {
-  const _PasteLinkFlow({
-    required this.initialUrl,
-    required this.onResult,
-    required this.onClose,
-  });
+  const _PasteLinkFlow({required this.initialUrl, required this.onResult, required this.onClose});
   final String initialUrl;
 
   /// The import ended: its inbox id, for the result screen (review editor or error).

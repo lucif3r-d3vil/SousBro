@@ -48,8 +48,43 @@ abstract interface class VideoBridge {
 
   Future<String?> version();
 
+  /// The media file's length in seconds (MediaMetadataRetriever), or null.
+  Future<double?> probeDuration(String path);
+
+  /// SHA-256 of a file, lowercase hex.
+  Future<String> sha256(String path);
+
+  /// Keeps this import's downloads for a retry of [importId] (see [findRetained]).
+  Future<void> retain(String processId, String importId);
+
+  /// A `<name>.<ext>` kept from an earlier try of [importId], or null.
+  Future<String?> findRetained(String importId, String name);
+
+  /// Deletes kept downloads older than [maxAge].
+  Future<void> purgeRetained(Duration maxAge);
+
+  /// On-device OCR of about [fps] frames per second (at most [maxFrames]), near-identical frames
+  /// skipped. [dataPath] holds `tessdata/`; every file in [hashes] is checked first.
+  Future<OcrFrames> ocrFrames(
+    String path, {
+    required String processId,
+    required String dataPath,
+    required String languages,
+    required Map<String, String> hashes,
+    int maxFrames = 60,
+    double fps = 1,
+  });
+
   /// Updates yt-dlp from its GitHub releases. Returns (updated, version).
   Future<({bool updated, String? version})> update({String channel = 'stable'});
+}
+
+/// What [VideoBridge.ocrFrames] read.
+class OcrFrames {
+  const OcrFrames({required this.frames, required this.kept, required this.texts});
+  final int frames;
+  final int kept;
+  final List<String> texts;
 }
 
 class MethodChannelVideoBridge implements VideoBridge {
@@ -113,6 +148,49 @@ class MethodChannelVideoBridge implements VideoBridge {
 
   @override
   Future<String?> version() => _call<String>('version');
+
+  @override
+  Future<double?> probeDuration(String path) async => (await _call<num>('probeDuration', {'path': path}))?.toDouble();
+
+  @override
+  Future<String> sha256(String path) async => await _call<String>('sha256', {'path': path}) ?? '';
+
+  @override
+  Future<void> retain(String processId, String importId) =>
+      _call<bool>('retain', {'processId': processId, 'importId': importId});
+
+  @override
+  Future<String?> findRetained(String importId, String name) =>
+      _call<String>('findRetained', {'importId': importId, 'name': name});
+
+  @override
+  Future<void> purgeRetained(Duration maxAge) => _call<int>('purgeRetained', {'maxAgeMs': maxAge.inMilliseconds});
+
+  @override
+  Future<OcrFrames> ocrFrames(
+    String path, {
+    required String processId,
+    required String dataPath,
+    required String languages,
+    required Map<String, String> hashes,
+    int maxFrames = 60,
+    double fps = 1,
+  }) async {
+    final r = await _call<Map<Object?, Object?>>('ocrFrames', {
+      'path': path,
+      'processId': processId,
+      'dataPath': dataPath,
+      'languages': languages,
+      'hashes': hashes,
+      'maxFrames': maxFrames,
+      'fps': fps,
+    });
+    return OcrFrames(
+      frames: (r?['frames'] as num?)?.toInt() ?? 0,
+      kept: (r?['kept'] as num?)?.toInt() ?? 0,
+      texts: [for (final t in r?['texts'] as List? ?? const []) '$t'],
+    );
+  }
 
   @override
   Future<({bool updated, String? version})> update({String channel = 'stable'}) async {

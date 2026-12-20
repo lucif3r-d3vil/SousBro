@@ -82,7 +82,7 @@ class WebImporter {
   /// Fetch [url] and map it. Throws [DioException] (type cancel) only when [cancelToken] fires.
   Future<ImportResult> importUrl(
     String url, {
-    LlmClient? llm,
+    ChatJsonClient? llm,
     CancelToken? cancelToken,
     void Function(String stage)? onStage,
   }) async {
@@ -99,7 +99,7 @@ class WebImporter {
   Future<ImportResult> importHtml(
     String url,
     String html, {
-    LlmClient? llm,
+    ChatJsonClient? llm,
     int? httpStatus,
     CancelToken? cancelToken,
     void Function(String stage)? onStage,
@@ -215,7 +215,9 @@ class WebImporter {
   }
 
   static String _dioReason(DioException e) => switch (e.type) {
-    DioExceptionType.connectionTimeout || DioExceptionType.receiveTimeout || DioExceptionType.sendTimeout => 'timed out',
+    DioExceptionType.connectionTimeout ||
+    DioExceptionType.receiveTimeout ||
+    DioExceptionType.sendTimeout => 'timed out',
     DioExceptionType.badCertificate => 'invalid HTTPS certificate',
     DioExceptionType.connectionError => 'connection failed (SousBro only uses HTTPS)',
     _ => e.message ?? e.type.name,
@@ -224,10 +226,13 @@ class WebImporter {
   static String _decode(Uint8List body, String contentType) {
     final charset = RegExp(r'charset="?([\w-]+)', caseSensitive: false).firstMatch(contentType)?[1]?.toLowerCase();
     return switch (charset) {
-      'iso-8859-1' || 'latin1' || 'latin-1' || 'windows-1252' || 'cp1252' || 'us-ascii' || 'ascii' => latin1.decode(
-        body,
-        allowInvalid: true,
-      ),
+      'iso-8859-1' ||
+      'latin1' ||
+      'latin-1' ||
+      'windows-1252' ||
+      'cp1252' ||
+      'us-ascii' ||
+      'ascii' => latin1.decode(body, allowInvalid: true),
       _ => utf8.decode(body, allowMalformed: true),
     };
   }
@@ -458,10 +463,7 @@ List<String> instructionLines(Object? value) {
   return out;
 }
 
-List<String> _lines(String s) => [
-  for (final line in s.replaceAll(_blockEnd, '\n').split('\n'))
-    ?_text(line),
-];
+List<String> _lines(String s) => [for (final line in s.replaceAll(_blockEnd, '\n').split('\n')) ?_text(line)];
 
 // -- field helpers --------------------------------------------------------------------------------
 
@@ -486,16 +488,12 @@ List<Object?> _list(Object? v) => v is List ? v : (v == null ? const [] : [v]);
 List<String> _csv(Object? value) => [
   for (final v in _list(value))
     if (v is String)
-      for (final part in v.split(','))
-        ?_text(part),
+      for (final part in v.split(',')) ?_text(part),
 ];
 
 /// Lists are joined with "," (as recipe-scrapers returns them).
 String? _joined(Object? value) {
-  final parts = [
-    for (final v in _list(value))
-      ?_text(v),
-  ];
+  final parts = [for (final v in _list(value)) ?_text(v)];
   return parts.isEmpty ? null : parts.join(',');
 }
 

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show HttpDate;
 
 import 'package:dio/dio.dart';
 
@@ -26,9 +27,18 @@ enum LlmErrorKind {
 /// The LLM call failed (network, timeout, HTTP error or unexpected response).
 /// Messages never contain the API key.
 class LlmError implements Exception {
-  const LlmError(this.message, {this.statusCode, this.kind = LlmErrorKind.response, this.dropped = false});
+  const LlmError(
+    this.message, {
+    this.statusCode,
+    this.kind = LlmErrorKind.response,
+    this.dropped = false,
+    this.retryAfter,
+  });
   final String message;
   final LlmErrorKind kind;
+
+  /// The provider's Retry-After, when it sent one.
+  final Duration? retryAfter;
 
   /// The connection was aborted or reset partway (worth one automatic retry).
   final bool dropped;
@@ -73,8 +83,22 @@ abstract interface class ChatJsonClient {
   Future<String> chatJson(List<Map<String, String>> messages, {CancelToken? cancelToken});
 }
 
+/// A Retry-After header: delay-seconds or an HTTP date. Null when absent or unreadable.
+Duration? parseRetryAfter(String? value, {DateTime? now}) {
+  if (value == null || value.trim().isEmpty) return null;
+  final secs = int.tryParse(value.trim());
+  if (secs != null) return secs < 0 ? null : Duration(seconds: secs);
+  try {
+    final at = HttpDate.parse(value.trim());
+    final d = at.difference(now ?? DateTime.now().toUtc());
+    return d.isNegative ? Duration.zero : d;
+  } on Exception {
+    return null; // HttpException / FormatException: not a date we can use
+  }
+}
+
 /// Throws the [LlmError] for a non-200 provider answer.
-Never throwProviderError(int status, String body, String model) {
+Never throwProviderError(int status, String body, String model, {Duration? retryAfter}) {
   const http = LlmErrorKind.http;
   if (status == 404) {
     throw LlmError(
@@ -95,9 +119,15 @@ Never throwProviderError(int status, String body, String model) {
       'rate limit or quota reached (HTTP 429): ${providerMessage(status, body)}',
       statusCode: status,
       kind: http,
+      retryAfter: retryAfter,
     );
   }
-  throw LlmError('LLM HTTP $status: ${providerMessage(status, body)}', statusCode: status, kind: http);
+  throw LlmError(
+    'LLM HTTP $status: ${providerMessage(status, body)}',
+    statusCode: status,
+    kind: http,
+    retryAfter: retryAfter,
+  );
 }
 
 /// The underlying cause of a dio failure, URLs redacted ("HttpException: Connection closed
@@ -138,7 +168,11 @@ bool isConnectionDrop(Object e) {
 /// Any other exception thrown during a request (not a Dio one) -> a network [LlmError].
 LlmError llmUnexpectedError(Object e, {String what = 'LLM request'}) {
   final cause = scrubUrls('${e.runtimeType}: ${_short(e)}');
-  return LlmError('$what failed: could not reach the provider ($cause)', kind: LlmErrorKind.network, dropped: isConnectionDrop(e));
+  return LlmError(
+    '$what failed: could not reach the provider ($cause)',
+    kind: LlmErrorKind.network,
+    dropped: isConnectionDrop(e),
+  );
 }
 
 /// Dio failure -> [LlmError] (timeout vs network, with the cause). Cancellation is rethrown
@@ -163,14 +197,30 @@ LlmError llmNetworkError(DioException e, {String what = 'LLM request'}) {
 
 /// Minimal client for any OpenAI-compatible chat completions API.
 class LlmClient implements ChatJsonClient {
-  LlmClient(this.config, {Dio? dio, this.timeout = const Duration(seconds: 60), AiTrace? trace})
-    : trace = trace ?? AiTrace(secrets: [config.apiKey]),
-      _dio = dio ?? Dio(BaseOptions(connectTimeout: const Duration(seconds: 15)));
+  LlmClient(
+    this.config, {
+    Dio? dio,
+    this.timeout = const Duration(seconds: 60),
+    AiTrace? trace,
+    this.mediaParts = const [],
+    this.mediaNote = '',
+    this.extraBody = const {},
+  }) : trace = trace ?? AiTrace(secrets: [config.apiKey]),
+       _dio = dio ?? Dio(BaseOptions(connectTimeout: const Duration(seconds: 15)));
 
   final AiConfig config;
 
   /// Every call: the request line before it is sent, then its result or failure.
   final AiTrace trace;
+
+  /// Content parts put before the text of the first user message (OpenRouter `video_url`).
+  final List<Map<String, Object?>> mediaParts;
+
+  /// What [mediaParts] hold, for the trace (never the bytes).
+  final String mediaNote;
+
+  /// More top-level request fields (OpenRouter `provider` routing).
+  final Map<String, Object?> extraBody;
   final Duration timeout;
   final Dio _dio;
   bool _jsonMode = true; // turned off for good if the provider rejects response_format
@@ -178,7 +228,25 @@ class LlmClient implements ChatJsonClient {
   /// Send a chat request and return the reply text with code fences stripped.
   @override
   Future<String> chatJson(List<Map<String, String>> messages, {CancelToken? cancelToken}) async {
-    final payload = <String, Object?>{'model': config.model, 'messages': messages, 'temperature': 0};
+    var mediaAdded = false;
+    final payload = <String, Object?>{
+      'model': config.model,
+      'messages': [
+        for (final m in messages)
+          if (mediaParts.isNotEmpty && !mediaAdded && m['role'] == 'user' && (mediaAdded = true))
+            {
+              'role': 'user',
+              'content': [
+                ...mediaParts,
+                {'type': 'text', 'text': m['content']},
+              ],
+            }
+          else
+            m,
+      ],
+      'temperature': 0,
+      ...extraBody,
+    };
     if (_jsonMode) payload['response_format'] = {'type': 'json_object'};
     var resp = await _post(payload, cancelToken);
     if (resp.statusCode == 400 && payload.containsKey('response_format')) {
@@ -189,7 +257,9 @@ class LlmClient implements ChatJsonClient {
     }
     final status = resp.statusCode ?? 0;
     final body = resp.data ?? '';
-    if (status != 200) throwProviderError(status, body, config.model);
+    if (status != 200) {
+      throwProviderError(status, body, config.model, retryAfter: parseRetryAfter(resp.headers.value('retry-after')));
+    }
     Object? content;
     try {
       final data = jsonDecode(body);
@@ -205,7 +275,7 @@ class LlmClient implements ChatJsonClient {
     final url = '${config.baseUrl}/chat/completions';
     final data = jsonEncode(payload);
     trace.add(
-      'chat POST $url model=${config.model} payload=${formatBytes(data.length)}'
+      'chat POST $url model=${config.model}${mediaNote.isEmpty ? '' : ' parts=[$mediaNote]'} payload=${formatBytes(data.length)}'
       '${payload.containsKey('response_format') ? ' json-mode' : ''} timeout=${timeout.inSeconds}s',
     );
     final clock = Stopwatch()..start();

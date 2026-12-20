@@ -33,11 +33,11 @@ class BackgroundImport {
   /// Progress and results of queued imports (while the app is open).
   Stream<ImportEvent> get events => _events.stream;
 
-  /// Queues [url] as a pasted-link import named [id]. Asks for notification permission first
+  /// Queues [url] as an import named [id] ([source] "paste", or "share" for a retry of a shared one). Asks for notification permission first
   /// (Android 13+; denying it doesn't stop the import). False if the service couldn't start.
-  Future<bool> enqueue(String id, String url) async {
+  Future<bool> enqueue(String id, String url, {String source = 'paste'}) async {
     await _call('requestPermission');
-    return await _call<bool>('enqueue', {'id': id, 'url': url, 'source': 'paste'}) ?? false;
+    return await _call<bool>('enqueue', {'id': id, 'url': url, 'source': source}) ?? false;
   }
 
   Future<void> cancel(String id) => _call('cancel', {'id': id});

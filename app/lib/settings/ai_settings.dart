@@ -19,12 +19,7 @@ enum AiProvider {
     defaultModel: null,
     modelHint: 'Pick a model at openrouter.ai/models (models ending in :free cost nothing)',
   ),
-  custom(
-    label: 'Custom',
-    baseUrl: null,
-    defaultModel: null,
-    modelHint: 'The model name your provider expects',
-  );
+  custom(label: 'Custom', baseUrl: null, defaultModel: null, modelHint: 'The model name your provider expects');
 
   const AiProvider({required this.label, required this.baseUrl, required this.defaultModel, required this.modelHint});
 
@@ -91,6 +86,41 @@ class AiSettingsStore {
     return load(provider);
   }
 
+  static const _fallbackOrderKey = 'ai_fallback_order';
+  static const _geminiFallbackModelsKey = 'ai_gemini_fallback_models';
+  static const _geminiAvailableKey = 'ai_gemini_available_models';
+  static const _allowPaidKey = 'ai_allow_paid_fallbacks';
+
+  /// Gemini models tried after the user's own, by default (checked against the key in Settings).
+  static const defaultGeminiFallbackModels = ['gemini-flash-latest', 'gemini-flash-lite-latest'];
+
+  /// Providers tried after the selected one, in order (only those with a stored key are used).
+  List<AiProvider> get fallbackOrder {
+    final names = _prefs.getStringList(_fallbackOrderKey);
+    final order = [for (final n in names ?? const <String>[]) ...AiProvider.values.where((p) => p.name == n)];
+    return [...order, ...AiProvider.values.where((p) => !order.contains(p))];
+  }
+
+  Future<void> setFallbackOrder(List<AiProvider> order) =>
+      _prefs.setStringList(_fallbackOrderKey, [for (final p in order) p.name]);
+
+  List<String> get geminiFallbackModels =>
+      _prefs.getStringList(_geminiFallbackModelsKey) ?? defaultGeminiFallbackModels;
+  Future<void> setGeminiFallbackModels(List<String> models) => _prefs.setStringList(_geminiFallbackModelsKey, [
+    for (final m in models)
+      if (m.trim().isNotEmpty) m.trim(),
+  ]);
+
+  /// Gemini models this key can use (from Settings > Test), or null if never checked.
+  Set<String>? get geminiAvailableModels => _prefs.getStringList(_geminiAvailableKey)?.toSet();
+  Future<void> setGeminiAvailableModels(Iterable<String> models) =>
+      _prefs.setStringList(_geminiAvailableKey, models.toList()..sort());
+
+  /// Off by default: automatic fallbacks never use a paid model (Gemini with your own key is
+  /// always allowed: it is your free tier).
+  bool get allowPaidFallbacks => _prefs.getBool(_allowPaidKey) ?? false;
+  Future<void> setAllowPaidFallbacks(bool on) => _prefs.setBool(_allowPaidKey, on);
+
   Future<void> save(AiSettings s) async {
     await _prefs.setString(_providerKey, s.provider.name);
     await _prefs.setString(_modelKey(s.provider), s.model.trim());
@@ -137,6 +167,9 @@ class AiConfig {
 
   /// Gemini also has a native API that takes video audio and YouTube links.
   bool get isGemini => provider == AiProvider.gemini;
+
+  /// The same provider and key with another model (fallback models).
+  AiConfig withModel(String m) => AiConfig(baseUrl: baseUrl, model: m, apiKey: apiKey, provider: provider);
 
   @override
   String toString() => 'AiConfig($baseUrl, $model)'; // never print the key

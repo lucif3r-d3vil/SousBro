@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sousbro/import/llm/client.dart';
 import 'package:sousbro/import/llm/gemini.dart';
+import 'package:sousbro/import/llm/retry.dart';
 import 'package:sousbro/import/llm/trace.dart';
 import 'package:sousbro/settings/ai_settings.dart';
 
@@ -204,7 +206,10 @@ void main() {
     test('redactUrl keeps scheme, host and path only', () {
       expect(redactUrl('https://cdn.example/v/clip.mp4?oe=1&_nc_sig=abc#t=3'), 'https://cdn.example/v/clip.mp4');
       expect(redactUrl('https://user:pw@h.example:8443/p?q'), 'https://h.example:8443/p');
-      expect(scrubUrls('failed, uri = https://h.example/u?upload_id=T1 and http://x.example/?a=b'), 'failed, uri = https://h.example/u and http://x.example/');
+      expect(
+        scrubUrls('failed, uri = https://h.example/u?upload_id=T1 and http://x.example/?a=b'),
+        'failed, uri = https://h.example/u and http://x.example/',
+      );
     });
 
     test('never holds the key, auth headers, signed query strings or media bytes', () async {
@@ -337,7 +342,10 @@ void main() {
         }),
         '$geminiNativeBase/files/abc': (req) => req.method == 'DELETE'
             ? ResponseBody.fromString('{}', 200)
-            : ResponseBody.fromString(jsonEncode({'name': 'files/abc', 'uri': 'https://g/files/abc', 'state': 'ACTIVE'}), 200),
+            : ResponseBody.fromString(
+                jsonEncode({'name': 'files/abc', 'uri': 'https://g/files/abc', 'state': 'ACTIVE'}),
+                200,
+              ),
       });
       final files = GeminiFiles('secret-key', dio: fakeDio(adapter), pollInterval: Duration.zero);
       final f = await files.upload(path, 'audio/webm');
@@ -417,30 +425,35 @@ void main() {
     });
   });
 
-  group('dropped connections: one automatic retry, always traced', () {
+  group('dropped connections: one try per call, always traced (the Retrier retries)', () {
+    final retrier = Retrier(sleep: (_) async {}, random: Random(1));
     test('generate: aborted once, then answered', () async {
       var n = 0;
       final adapter = FakeAdapter({
         generateUrl: (req) => n++ == 0 ? throw aborted(req) : geminiReply(textReply('{"ok":1}'))(req),
       });
       final c = GeminiNativeClient(ai, dio: fakeDio(adapter), trace: AiTrace(echo: false));
-      expect(await c.chatJson(messages), '{"ok":1}');
+      expect(await retrier.run(() => c.chatJson(messages), who: 'Google', trace: c.trace), '{"ok":1}');
       expect(adapter.requests, hasLength(2));
       final t = c.trace.toString();
       expect(t, contains('generate failed after'));
       expect(t, contains('Software caused connection abort'));
-      expect(t, contains('retrying once'));
+      expect(t, contains('retry 2/3'));
       expect(t, contains('generate -> HTTP 200'));
     });
 
-    test('generate: aborted twice: a network error after exactly two tries', () async {
+    test('generate: aborted: one try, a dropped network error (the Retrier decides)', () async {
       final adapter = FakeAdapter({generateUrl: (req) => throw aborted(req)});
       final c = GeminiNativeClient(ai, dio: fakeDio(adapter), trace: AiTrace(echo: false));
       await expectLater(
         c.chatJson(messages),
-        throwsA(isA<LlmError>().having((e) => e.kind, 'kind', LlmErrorKind.network)),
+        throwsA(
+          isA<LlmError>()
+              .having((e) => e.kind, 'kind', LlmErrorKind.network)
+              .having((e) => e.dropped, 'dropped', isTrue),
+        ),
       );
-      expect(adapter.requests, hasLength(2));
+      expect(adapter.requests, hasLength(1));
     });
 
     test('generate: a timeout is not retried', () async {
@@ -452,12 +465,16 @@ void main() {
 
     test('generate: a non-Dio exception still leaves the in-progress call and its failure in the trace', () async {
       final dio = ThrowingDio(const SocketException('Software caused connection abort'));
-      final c = GeminiNativeClient(ai, dio: dio, trace: AiTrace(secrets: ['secret-key'], echo: false));
+      final c = GeminiNativeClient(
+        ai,
+        dio: dio,
+        trace: AiTrace(secrets: ['secret-key'], echo: false),
+      );
       await expectLater(
         c.chatJson(messages),
         throwsA(isA<LlmError>().having((e) => e.kind, 'kind', LlmErrorKind.network)),
       );
-      expect(dio.calls, 2, reason: 'an abort is retried once');
+      expect(dio.calls, 1, reason: 'the client tries once; retries are the Retrier\'s');
       final t = c.trace.toString();
       expect(t, contains('generate POST'));
       expect(t, contains('generate failed after'));
@@ -484,15 +501,16 @@ void main() {
       tearDown(() => tmp.deleteSync(recursive: true));
 
       const uploadUrl = 'https://generativelanguage.googleapis.com/upload/v1beta/files?upload_id=xyz';
-      Route start() => (_) => ResponseBody.fromString(
-        '{}',
-        200,
-        headers: {
-          'x-goog-upload-url': [uploadUrl],
-        },
-      );
+      Route start() =>
+          (_) => ResponseBody.fromString(
+            '{}',
+            200,
+            headers: {
+              'x-goog-upload-url': [uploadUrl],
+            },
+          );
 
-      test('aborted while sending: starts again once and succeeds', () async {
+      test('aborted while sending: the Retrier starts it again and it succeeds', () async {
         var n = 0;
         final adapter = FakeAdapter({
           '$geminiUploadBase/files': start(),
@@ -503,7 +521,10 @@ void main() {
                 })(req),
         });
         final files = GeminiFiles('k', dio: fakeDio(adapter), trace: AiTrace(echo: false));
-        expect(await files.upload(path, 'video/mp4'), (name: 'files/abc', uri: 'https://g/files/abc'));
+        expect(await retrier.run(() => files.upload(path, 'video/mp4'), who: 'Google', trace: files.trace), (
+          name: 'files/abc',
+          uri: 'https://g/files/abc',
+        ));
         expect(adapter.requests.map((r) => r.uri.path), [
           '/upload/v1beta/files',
           '/upload/v1beta/files',
@@ -512,18 +533,18 @@ void main() {
         ]);
         final t = files.trace.toString();
         expect(t, contains('upload (sending the file) failed'));
-        expect(t, contains('retrying once from the start'));
+        expect(t, contains('retry 2/3'));
         expect(t, isNot(contains('upload_id')));
       });
 
-      test('aborted twice: an upload error, after two tries', () async {
+      test('aborted: one try, an upload error', () async {
         final adapter = FakeAdapter({'$geminiUploadBase/files': start(), uploadUrl: (req) => throw aborted(req)});
         final files = GeminiFiles('k', dio: fakeDio(adapter), trace: AiTrace(echo: false));
         await expectLater(
           files.upload(path, 'video/mp4'),
           throwsA(isA<LlmError>().having((e) => e.kind, 'kind', LlmErrorKind.upload)),
         );
-        expect(adapter.requests.where((r) => r.uri.toString() == uploadUrl), hasLength(2));
+        expect(adapter.requests.where((r) => r.uri.toString() == uploadUrl), hasLength(1));
       });
 
       test('a non-Dio exception: traced with its phase, reported as an upload failure', () async {

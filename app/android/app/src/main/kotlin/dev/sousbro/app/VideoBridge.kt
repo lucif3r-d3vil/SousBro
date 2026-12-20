@@ -39,8 +39,30 @@ class VideoBridge private constructor(private val appContext: Context) : MethodC
                     call.argument<Number>("maxBytes")!!.toLong(),
                 )
             }
-            "cancel" -> result.success(YoutubeDL.destroyProcessById(call.arg("processId")))
-            "cleanup" -> work(result) { File(videoCacheDir(), safeId(call.arg("processId"))).deleteRecursively() }
+            "cancel" -> {
+                FrameOcr.cancelled.add(call.arg("processId"))
+                result.success(YoutubeDL.destroyProcessById(call.arg("processId")))
+            }
+            "probeDuration" -> work(result) { FrameOcr.durationSeconds(call.arg("path")) }
+            "sha256" -> work(result) { FrameOcr.sha256(File(call.arg("path"))) }
+            "retain" -> work(result) { retain(call.arg("processId"), call.arg("importId")) }
+            "findRetained" -> work(result) { findRetained(call.arg("importId"), call.arg("name")) }
+            "purgeRetained" -> work(result) { purgeRetained(call.argument<Number>("maxAgeMs")!!.toLong()) }
+            "ocrFrames" -> work(result) {
+                FrameOcr.read(
+                    call.arg("path"),
+                    call.arg("processId"),
+                    call.arg("dataPath"),
+                    call.arg("languages"),
+                    call.argument<Map<String, String>>("hashes")!!,
+                    call.argument<Number>("maxFrames")!!.toInt(),
+                    call.argument<Number>("fps")!!.toDouble(),
+                )
+            }
+            "cleanup" -> work(result) {
+                FrameOcr.cancelled.remove(call.arg("processId"))
+                File(videoCacheDir(), safeId(call.arg("processId"))).deleteRecursively()
+            }
             "version" -> work(result) { ensureReady(); YoutubeDL.version(appContext) }
             "update" -> work(result) {
                 ensureReady()
@@ -113,6 +135,45 @@ class VideoBridge private constructor(private val appContext: Context) : MethodC
 
     private fun videoCacheDir() = File(appContext.cacheDir, "video")
 
+    /** Clips of failed imports, kept for an hour so Retry doesn't download again. */
+    private fun retainedDir() = File(appContext.cacheDir, "retained")
+
+    /** Moves this import's downloads to retained/<importId> (replacing older ones). */
+    private fun retain(processId: String, importId: String): Boolean {
+        val from = File(videoCacheDir(), safeId(processId))
+        if (!from.isDirectory || from.listFiles().isNullOrEmpty()) return false
+        val to = File(retainedDir(), safeId(importId))
+        to.deleteRecursively()
+        to.parentFile?.mkdirs()
+        if (!from.renameTo(to)) {
+            from.copyRecursively(to, overwrite = true)
+            from.deleteRecursively()
+        }
+        to.setLastModified(System.currentTimeMillis())
+        return true
+    }
+
+    /** A kept `<name>.<ext>` of an earlier try of [importId], or null. */
+    private fun findRetained(importId: String, name: String): String? {
+        val dir = File(retainedDir(), safeId(importId))
+        val base = safeId(name)
+        return dir.listFiles()?.filter { it.isFile && it.length() > 0 && it.name.startsWith("$base.") }
+            ?.maxByOrNull { it.length() }?.absolutePath
+    }
+
+    /** Deletes kept clips older than [maxAgeMs]. Returns how many folders went. */
+    private fun purgeRetained(maxAgeMs: Long): Int {
+        val cutoff = System.currentTimeMillis() - maxAgeMs
+        var n = 0
+        retainedDir().listFiles()?.forEach {
+            if (it.lastModified() < cutoff) {
+                it.deleteRecursively()
+                n++
+            }
+        }
+        return n
+    }
+
     /** Process ids come from Dart; keep them usable as a single path segment. */
     private fun safeId(id: String) = id.replace(Regex("[^A-Za-z0-9_-]"), "_")
 
@@ -122,6 +183,8 @@ class VideoBridge private constructor(private val appContext: Context) : MethodC
                 val value = block()
                 main.post { result.success(value) }
             } catch (e: YoutubeDL.CanceledException) {
+                main.post { result.error("cancelled", "cancelled", null) }
+            } catch (e: FrameOcr.Cancelled) {
                 main.post { result.error("cancelled", "cancelled", null) }
             } catch (e: YoutubeDLException) {
                 main.post { result.error("ytdlp", e.message ?: e.toString(), null) }

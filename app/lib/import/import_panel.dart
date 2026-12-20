@@ -136,8 +136,12 @@ class ImportFailureView extends StatefulWidget {
     this.onRetry,
     this.needsAiKey = false,
     this.onOpenSettings,
+    this.extra,
   });
   final String message;
+
+  /// Shown under the message (e.g. the offer to download the on-screen text reader).
+  final Widget? extra;
   final String? detail;
   final VoidCallback onClose;
   final VoidCallback? onRetry;
@@ -169,6 +173,7 @@ class _ImportFailureViewState extends State<ImportFailureView> {
         ),
         const SizedBox(height: 12),
         Text(widget.message, style: theme.textTheme.bodyLarge),
+        if (widget.extra case final extra?) ...[const SizedBox(height: 12), extra],
         if (widget.needsAiKey) ...[
           const SizedBox(height: 4),
           TextButton.icon(

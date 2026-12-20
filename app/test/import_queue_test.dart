@@ -33,6 +33,9 @@ class FakeHost implements QueueHost {
   }
 
   @override
+  void dropped(ImportJob job) => calls.add('dropped ${job.id}');
+
+  @override
   void idle() {
     calls.add('idle');
     _idle.add(null);
@@ -53,8 +56,12 @@ void main() {
   });
   tearDown(() => tmp.deleteSync(recursive: true));
 
-  ImportQueue queue(Map<String, Route> routes, {Future<void> Function(Recipe)? save}) => ImportQueue(
-    service: ImportService(web: WebImporter(dio: fakeDio(FakeAdapter(routes))), loadAi: () async => null),
+  ImportQueue queue(Map<String, Route> routes, {Future<void> Function(Recipe)? save, Duration? limit}) => ImportQueue(
+    timeLimit: limit ?? importTimeLimit,
+    service: ImportService(
+      web: WebImporter(dio: fakeDio(FakeAdapter(routes))),
+      loadAi: () async => null,
+    ),
     inbox: inbox,
     saveRecipe: save ?? (r) async => saved.add(r),
     host: host,
@@ -102,17 +109,16 @@ void main() {
     expect(q.cancel('b'), isTrue);
     expect(q.cancel(), isTrue); // the running one
     await idle;
-    expect(host.calls, ['begin a waiting=0', 'end a', 'idle']);
+    expect(host.calls, ['begin a waiting=0', 'dropped b', 'end a', 'idle']);
     expect(host.ends.single.$2, isNull);
     expect(await inbox.get('a'), isNull);
     never.complete(ResponseBody.fromString('', 404));
   });
 
   test('end always follows begin, also when saving fails', () async {
-    final q = queue(
-      {recipeUrl: html(fixture('greenbowl_fried_rice.html'))},
-      save: (_) async => throw StateError('disk full'),
-    );
+    final q = queue({
+      recipeUrl: html(fixture('greenbowl_fried_rice.html')),
+    }, save: (_) async => throw StateError('disk full'));
     final idle = host.nextIdle;
     q.enqueue(const ImportJob(id: 'a', url: recipeUrl, source: ImportSource.share));
     await idle;
@@ -134,28 +140,36 @@ void main() {
   group('inbox', () {
     test('round trip keeps the draft, its extraction method and the failure kind', () async {
       final r = Recipe.fromJson(
-        jsonDecode(jsonEncode({
-          'title': 'Dal',
-          'servings': 2,
-          'ingredient_groups': [
-            {
-              'name': 'Main',
-              'items': [
-                {'raw': '1 cup lentils', 'quantity': 1, 'unit': 'cup', 'item': 'lentils'},
-              ],
-            },
-          ],
-          'steps': [
-            {'text': 'Cook.', 'timer_sec': 600},
-          ],
-          'tags': ['quick'],
-          'nutrition': {'kcal': 300},
-          'source_url': 'https://x.example/dal',
-        })) as Map<String, dynamic>,
+        jsonDecode(
+          jsonEncode({
+            'title': 'Dal',
+            'servings': 2,
+            'ingredient_groups': [
+              {
+                'name': 'Main',
+                'items': [
+                  {'raw': '1 cup lentils', 'quantity': 1, 'unit': 'cup', 'item': 'lentils'},
+                ],
+              },
+            ],
+            'steps': [
+              {'text': 'Cook.', 'timer_sec': 600},
+            ],
+            'tags': ['quick'],
+            'nutrition': {'kcal': 300},
+            'source_url': 'https://x.example/dal',
+          }),
+        ) as Map<String, dynamic>,
         extractionMethod: 'video',
       );
       await inbox.put(
-        InboxEntry(id: 'x', source: ImportSource.paste, url: 'https://x.example', createdAt: DateTime.utc(2026), recipe: r),
+        InboxEntry(
+          id: 'x',
+          source: ImportSource.paste,
+          url: 'https://x.example',
+          createdAt: DateTime.utc(2026),
+          recipe: r,
+        ),
       );
       final back = (await inbox.get('x'))!.recipe!;
       expect(back.toJson(), r.toJson());
@@ -177,7 +191,15 @@ void main() {
     });
 
     test('remove, unknown and unsafe ids, and the 7-day purge', () async {
-      await inbox.put(InboxEntry(id: 'old', source: ImportSource.share, url: 'u', createdAt: DateTime.utc(2026)));
+      await inbox.put(
+        InboxEntry(
+          id: 'old',
+          source: ImportSource.share,
+          url: 'u',
+          createdAt: DateTime.now().toUtc(),
+          failure: ImportFailure.failed,
+        ),
+      );
       expect(await inbox.get('../etc/passwd'), isNull);
       expect(await inbox.get('missing'), isNull);
       expect(await inbox.purge(now: DateTime.now()), 0);
@@ -185,5 +207,65 @@ void main() {
       expect(await inbox.get('old'), isNull);
       await inbox.remove('old'); // already gone: fine
     });
+  });
+
+  test('time cap: an import that runs too long is stopped and listed as failed, with Retry', () async {
+    final never = Completer<ResponseBody>();
+    final q = queue({recipeUrl: (_) => never.future}, limit: const Duration(milliseconds: 50));
+    final idle = host.nextIdle;
+    q.enqueue(const ImportJob(id: 'slow', url: recipeUrl, source: ImportSource.share));
+    await idle;
+    final e = (await inbox.get('slow'))!;
+    expect(e.status, ImportStatus.failed);
+    expect(e.message, contains('took longer than'));
+    expect(e.detail, contains('AI calls:'));
+    expect(host.calls, ['begin slow waiting=0', 'end slow', 'idle'], reason: 'the wake lock is released');
+    expect(importTimeLimit, const Duration(minutes: 12));
+  });
+
+  test('statuses: queued while another runs, then running, then done', () async {
+    final gate = Completer<void>();
+    final q = queue({
+      recipeUrl: (req) async {
+        await gate.future;
+        return html(fixture('greenbowl_fried_rice.html'))(req);
+      },
+    });
+    final idle = host.nextIdle;
+    q.enqueue(const ImportJob(id: 'a', url: recipeUrl, source: ImportSource.paste));
+    q.enqueue(const ImportJob(id: 'b', url: recipeUrl, source: ImportSource.paste));
+    for (var i = 0; i < 200 && (await inbox.get('a'))?.status != ImportStatus.running; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect((await inbox.get('a'))!.status, ImportStatus.running);
+    final b = (await inbox.get('b'))!;
+    expect((b.status, b.active), (ImportStatus.queued, true));
+    gate.complete();
+    await idle;
+    final list = await inbox.list();
+    expect([for (final e in list) e.status], everyElement(ImportStatus.done));
+    expect(list.every((e) => e.awaitingReview), isTrue);
+  });
+
+  test('interrupted imports (worker stopped) become failed with Retry; saved ones go after 24 h', () async {
+    final now = DateTime.now().toUtc();
+    await inbox.put(
+      InboxEntry(
+        id: 'r',
+        source: ImportSource.share,
+        url: 'u',
+        createdAt: now,
+        status: ImportStatus.running,
+        stage: 'Downloading',
+      ),
+    );
+    await inbox.put(InboxEntry(id: 's', source: ImportSource.share, url: 'u', createdAt: now, savedRecipeId: 'x'));
+    await inbox.failInterrupted();
+    final r = (await inbox.get('r'))!;
+    expect(r.status, ImportStatus.failed);
+    expect(r.message, contains('interrupted'));
+    expect(await inbox.purge(now: DateTime.now().add(finishedTtl + const Duration(minutes: 1))), 1);
+    expect(await inbox.get('s'), isNull);
+    expect(await inbox.get('r'), isNotNull, reason: 'failed ones stay for 7 days');
   });
 }

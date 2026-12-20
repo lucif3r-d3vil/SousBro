@@ -5,7 +5,14 @@ import '../../data/recipe.dart';
 import '../import_inbox.dart';
 import '../import_service.dart';
 
-/// One link to import, from the share sheet or the app's paste flow. [id] names its inbox entry.
+/// One import may take at most this long, retries and fallbacks included (the wake lock is 15 min).
+const importTimeLimit = Duration(minutes: 12);
+
+/// Clips of failed imports are kept this long, so Retry doesn't download them again.
+const retainedClipTtl = Duration(hours: 1);
+
+/// One link to import, from the share sheet or the app's paste flow. [id] names its inbox entry;
+/// a retry uses the same id (and so the clip kept from the failed try).
 class ImportJob {
   const ImportJob({required this.id, required this.url, required this.source});
   final String id;
@@ -23,24 +30,43 @@ abstract interface class QueueHost {
   /// A job is over: release the wake lock. [entry] is null when it was cancelled.
   void end(ImportJob job, InboxEntry? entry);
 
+  /// A waiting job was cancelled before it started (no [begin], so no wake lock to release).
+  void dropped(ImportJob job);
+
   /// Nothing left to do: the service can stop.
   void idle();
 }
 
-/// Runs imports one at a time, first in first out. Every result goes into the [inbox]; shared
-/// imports are saved right away ([saveRecipe]), pasted ones wait there as drafts for review.
+/// Runs imports one at a time, first in first out, each capped at [timeLimit]. Every import's
+/// status (queued, running, retrying, done, failed) is kept in the [inbox] for the Imports screen;
+/// shared imports are saved right away ([saveRecipe]), pasted ones wait there as drafts.
 class ImportQueue {
-  ImportQueue({required this.service, required this.inbox, required this.saveRecipe, required this.host});
+  ImportQueue({
+    required this.service,
+    required this.inbox,
+    required this.saveRecipe,
+    required this.host,
+    this.timeLimit = importTimeLimit,
+    this.purgeClips,
+  });
 
   final ImportService service;
   final ImportInbox inbox;
   final Future<void> Function(Recipe recipe) saveRecipe;
   final QueueHost host;
+  final Duration timeLimit;
+
+  /// Deletes kept clips older than [retainedClipTtl] (the video bridge), after every import.
+  final Future<void> Function()? purgeClips;
 
   final _waiting = Queue<ImportJob>();
   ImportJob? _current;
   ImportRun? _run;
   bool _draining = false;
+  bool _timedOut = false;
+
+  /// Status writes, in order (so a late "running" never overwrites the result).
+  Future<void> _writes = Future.value();
 
   ImportJob? get current => _current;
   List<ImportJob> get waiting => List.unmodifiable(_waiting);
@@ -49,6 +75,7 @@ class ImportQueue {
   void enqueue(ImportJob job) {
     if (_current?.id == job.id || _waiting.any((j) => j.id == job.id)) return;
     _waiting.add(job);
+    _status(job, ImportStatus.queued, 'Waiting…');
     if (!_draining) unawaited(_drain());
   }
 
@@ -59,9 +86,39 @@ class ImportQueue {
       _run?.cancel();
       return true;
     }
-    final before = _waiting.length;
+    final gone = _waiting.where((j) => j.id == id).toList();
     _waiting.removeWhere((j) => j.id == id);
-    return _waiting.length != before;
+    for (final j in gone) {
+      _write(() => inbox.remove(j.id));
+      host.dropped(j);
+    }
+    return gone.isNotEmpty;
+  }
+
+  void _write(Future<void> Function() w) {
+    _writes = _writes.then((_) => w()).catchError((Object _) {}); // the list is best effort
+  }
+
+  void _status(ImportJob job, ImportStatus status, String stage) => _write(() async {
+    final now = DateTime.now().toUtc();
+    final old = await inbox.get(job.id);
+    await inbox.put(
+      InboxEntry(
+        id: job.id,
+        source: job.source,
+        url: job.url,
+        createdAt: old?.createdAt ?? now,
+        updatedAt: now,
+        status: status,
+        stage: stage,
+      ),
+    );
+  });
+
+  /// Writes the final entry after every pending status write.
+  Future<void> _final(Future<void> Function() w) {
+    _write(w);
+    return _writes;
   }
 
   Future<void> _drain() async {
@@ -75,20 +132,15 @@ class ImportQueue {
         try {
           entry = await _runOne(job);
         } on Object catch (e) {
-          entry = InboxEntry(
-            id: job.id,
-            source: job.source,
-            url: job.url,
-            createdAt: DateTime.now().toUtc(),
-            failure: ImportFailure.failed,
-            message: "The import didn't finish. Please try again.",
-            detail: '$e',
-          );
-          await inbox.put(entry).catchError((Object _) {});
+          final failed = _failed(job, ImportFailure.failed, "The import didn't finish. Please try again.", '$e');
+          entry = failed;
+          await _final(() => inbox.put(failed));
         } finally {
           _current = null;
           _run = null;
+          if (entry == null) await _final(() => inbox.remove(job.id));
           host.end(job, entry); // releases the wake lock, whatever happened
+          await purgeClips?.call().catchError((Object _) {});
         }
       }
     } finally {
@@ -97,15 +149,44 @@ class ImportQueue {
     }
   }
 
+  InboxEntry _failed(
+    ImportJob job,
+    ImportFailure kind,
+    String message,
+    String? detail, {
+    bool ocrDataMissing = false,
+  }) => InboxEntry(
+    id: job.id,
+    source: job.source,
+    url: job.url,
+    createdAt: DateTime.now().toUtc(),
+    failure: kind,
+    message: message,
+    detail: detail,
+    ocrDataMissing: ocrDataMissing,
+  );
+
   Future<InboxEntry?> _runOne(ImportJob job) async {
-    final run = service.start(job.url, source: job.source);
+    _status(job, ImportStatus.running, 'Starting…');
+    final run = service.start(job.url, source: job.source, importId: job.id);
     _run = run;
+    _timedOut = false;
+    final timer = Timer(timeLimit, () {
+      _timedOut = true;
+      run.cancel();
+    });
     var last = run.current;
-    await for (final s in run.states) {
-      last = s;
-      if (s case ImportInProgress(stage: final stage?) when stage.isNotEmpty) {
-        host.progress(job, '${stage[0].toUpperCase()}${stage.substring(1)}…', _waiting.length);
+    try {
+      await for (final s in run.states) {
+        last = s;
+        if (s case ImportInProgress(stage: final stage?) when stage.isNotEmpty) {
+          final text = '${stage[0].toUpperCase()}${stage.substring(1)}…';
+          host.progress(job, text, _waiting.length);
+          _status(job, ImportStatus.running, text);
+        }
       }
+    } finally {
+      timer.cancel();
     }
     final now = DateTime.now().toUtc();
     InboxEntry entry;
@@ -113,16 +194,20 @@ class ImportQueue {
       case ImportSucceeded(:final recipe) when job.source == ImportSource.share:
         try {
           await saveRecipe(recipe); // the share sheet's quick flow: saved now, reviewed later
-          entry = InboxEntry(id: job.id, source: job.source, url: job.url, createdAt: now, savedRecipeId: recipe.id, title: recipe.title);
-        } on Object catch (e) {
           entry = InboxEntry(
             id: job.id,
             source: job.source,
             url: job.url,
             createdAt: now,
-            failure: ImportFailure.failed,
-            message: "The recipe was imported but couldn't be saved on this device.",
-            detail: '$e',
+            savedRecipeId: recipe.id,
+            title: recipe.title,
+          );
+        } on Object catch (e) {
+          entry = _failed(
+            job,
+            ImportFailure.failed,
+            "The recipe was imported but couldn't be saved on this device.",
+            '$e',
           );
         }
       case ImportSucceeded(:final recipe):
@@ -134,20 +219,19 @@ class ImportQueue {
           recipe: recipe,
           title: recipe.title,
         );
-      case ImportFailed(:final kind, :final message, :final detail):
-        entry = InboxEntry(
-          id: job.id,
-          source: job.source,
-          url: job.url,
-          createdAt: now,
-          failure: kind,
-          message: message,
-          detail: detail,
+      case ImportFailed(:final kind, :final message, :final detail, :final ocrDataMissing):
+        entry = _failed(job, kind, message, detail, ocrDataMissing: ocrDataMissing);
+      case ImportCancelled() when _timedOut:
+        entry = _failed(
+          job,
+          ImportFailure.failed,
+          'The import took longer than ${timeLimit.inMinutes} minutes and was stopped. Tap Retry to try again.',
+          run.log.compose('Stopped after ${timeLimit.inMinutes} minutes (retries and fallbacks included).'),
         );
       default:
         return null; // cancelled
     }
-    await inbox.put(entry);
+    await _final(() => inbox.put(entry));
     return entry;
   }
 }
