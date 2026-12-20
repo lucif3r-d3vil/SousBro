@@ -5,8 +5,10 @@ import 'package:url_launcher/url_launcher.dart';
 import '../import/llm/client.dart';
 import '../import/llm/model_catalog.dart';
 import '../providers.dart';
+import 'settings_appearance.dart';
 import 'settings_fallbacks.dart';
 import 'settings_ocr.dart';
+import 'settings_translate.dart';
 import '../import/video/video_bridge.dart';
 import '../settings/ai_settings.dart';
 import '../theme/brand.dart';
@@ -149,6 +151,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
+          const AppearanceSettingsSection(),
+          const Divider(height: 48),
           Text('AI provider', style: theme.textTheme.titleMedium),
           const SizedBox(height: 4),
           Text(
@@ -258,6 +262,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const Divider(height: 48),
           const FallbackSettingsSection(),
+          const Divider(height: 48),
+          const TranslationSettingsSection(),
           const Divider(height: 48),
           const OcrSettingsSection(),
           const Divider(height: 48),

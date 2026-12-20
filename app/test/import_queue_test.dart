@@ -115,6 +115,23 @@ void main() {
     never.complete(ResponseBody.fromString('', 404));
   });
 
+  test('cancelAll: stops the running import, drops the waiting ones, then the service goes idle', () async {
+    final never = Completer<ResponseBody>();
+    final q = queue({recipeUrl: (_) => never.future});
+    final idle = host.nextIdle;
+    for (final id in ['a', 'b', 'c']) {
+      q.enqueue(ImportJob(id: id, url: recipeUrl, source: ImportSource.paste));
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(q.cancelAll(), 3);
+    await idle;
+    expect(host.calls, ['begin a waiting=0', 'dropped b', 'dropped c', 'end a', 'idle']);
+    expect(await inbox.list(), isEmpty);
+    expect(q.current, isNull);
+    expect(q.waiting, isEmpty);
+    never.complete(ResponseBody.fromString('', 404));
+  });
+
   test('end always follows begin, also when saving fails', () async {
     final q = queue({
       recipeUrl: html(fixture('greenbowl_fried_rice.html')),

@@ -7,10 +7,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'data/db/database.dart';
 import 'data/image_store.dart';
 import 'data/recipe.dart';
+import 'data/translation.dart';
 import 'import/background_import.dart';
+import 'import/import_cleanup.dart';
 import 'import/import_inbox.dart';
 import 'import/import_service.dart';
 import 'import/llm/ai_chain.dart';
+import 'import/llm/translate.dart';
 import 'import/ocr/ocr.dart';
 import 'import/ocr/tessdata.dart';
 import 'import/video/video_bridge.dart';
@@ -37,6 +40,19 @@ final backgroundImportProvider = Provider<BackgroundImport>((ref) => BackgroundI
 
 /// Results of background imports (overridden in main()).
 final importInboxProvider = Provider<ImportInbox>((ref) => throw UnimplementedError());
+
+/// The Imports screen's clear actions (never touch saved recipes).
+final importsCleanerProvider = Provider<ImportsCleaner>((ref) {
+  final bg = ref.watch(backgroundImportProvider);
+  final bridge = ref.watch(videoBridgeProvider);
+  return ImportsCleaner(
+    inbox: ref.watch(importInboxProvider),
+    cancel: bg.cancel,
+    cancelAll: bg.cancelAll,
+    discardClips: bridge.discardRetained,
+    clearNotification: bg.clearResult,
+  );
+});
 
 final webImporterProvider = Provider<WebImporter>((ref) => WebImporter());
 
@@ -71,6 +87,16 @@ final importServiceProvider = Provider<ImportService>(
     loadAi: () => loadAiConfig(ref.read(aiSettingsStoreProvider), ref.read(apiKeyStoreProvider)),
     loadChain: () => loadAiChain(ref.read(aiSettingsStoreProvider), ref.read(apiKeyStoreProvider)),
   ),
+);
+
+/// Translates recipes with the importer's AI chain (retries, fallbacks, cost rules).
+final recipeTranslatorProvider = Provider<RecipeTranslator>(
+  (ref) =>
+      RecipeTranslator(loadChain: () => loadAiChain(ref.read(aiSettingsStoreProvider), ref.read(apiKeyStoreProvider))),
+);
+
+final translationsProvider = StreamProvider.autoDispose.family<List<RecipeTranslation>, String>(
+  (ref, id) => ref.watch(databaseProvider).watchTranslations(id),
 );
 
 final recipesProvider = StreamProvider.autoDispose.family<List<RecipeSummary>, String>(

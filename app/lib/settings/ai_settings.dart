@@ -66,6 +66,7 @@ class AiSettingsStore {
   final SharedPreferences _prefs;
 
   static const _providerKey = 'ai_provider';
+  static const _autoTranslateKey = 'auto_translate_language';
   static const _customBaseUrlKey = 'ai_custom_base_url';
   static String _modelKey(AiProvider p) => 'ai_model_${p.name}';
 
@@ -120,6 +121,17 @@ class AiSettingsStore {
   /// always allowed: it is your free tier).
   bool get allowPaidFallbacks => _prefs.getBool(_allowPaidKey) ?? false;
   Future<void> setAllowPaidFallbacks(bool on) => _prefs.setBool(_allowPaidKey, on);
+
+  /// "Auto-translate new imports to": a language code, or null (off).
+  String? get autoTranslateLanguage => _prefs.getString(_autoTranslateKey);
+  Future<void> setAutoTranslateLanguage(String? code) =>
+      code == null ? _prefs.remove(_autoTranslateKey) : _prefs.setString(_autoTranslateKey, code);
+
+  /// [autoTranslateLanguage] read from disk (the import worker caches prefs).
+  Future<String?> loadAutoTranslateLanguage() async {
+    await _prefs.reload();
+    return autoTranslateLanguage;
+  }
 
   Future<void> save(AiSettings s) async {
     await _prefs.setString(_providerKey, s.provider.name);

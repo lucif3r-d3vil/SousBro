@@ -42,6 +42,9 @@ class BackgroundImport {
 
   Future<void> cancel(String id) => _call('cancel', {'id': id});
 
+  /// Cancels the running import and every waiting one; the service stops once its queue is empty.
+  Future<void> cancelAll() => _call('cancelAll');
+
   /// Removes the result notification of import [id] (its result is open in the app).
   Future<void> clearResult(String id) => _call('clearResult', {'id': id});
 

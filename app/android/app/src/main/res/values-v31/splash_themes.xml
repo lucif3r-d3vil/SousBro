@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Splash themes picked at runtime (MainActivity, Android 13+) to match Settings > Appearance.
+         Logo unchanged; on dark backgrounds the icon keeps a Tomato background so the hat's
+         Charcoal band stays visible. System uses the manifest theme (values-night-v31). -->
+    <style name="SplashTheme.Light" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowSplashScreenBackground">#F2542D</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/android12splash</item>
+    </style>
+    <style name="SplashTheme.Dark" parent="@android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowSplashScreenBackground">#1E1B18</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#F2542D</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/android12splash</item>
+    </style>
+    <style name="SplashTheme.Amoled" parent="@android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowSplashScreenBackground">#000000</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#F2542D</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/android12splash</item>
+    </style>
+</resources>

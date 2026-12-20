@@ -1,7 +1,11 @@
 import 'dart:async';
 import 'dart:collection';
 
+import 'package:dio/dio.dart';
+
 import '../../data/recipe.dart';
+import '../../data/translation.dart';
+import '../auto_translate.dart';
 import '../import_inbox.dart';
 import '../import_service.dart';
 
@@ -48,6 +52,8 @@ class ImportQueue {
     required this.host,
     this.timeLimit = importTimeLimit,
     this.purgeClips,
+    this.autoTranslate,
+    this.saveTranslation,
   });
 
   final ImportService service;
@@ -58,6 +64,15 @@ class ImportQueue {
 
   /// Deletes kept clips older than [retainedClipTtl] (the video bridge), after every import.
   final Future<void> Function()? purgeClips;
+
+  /// "Auto-translate new imports" (null: off). Runs after a successful import; its failure
+  /// never fails the import.
+  final AutoTranslate? autoTranslate;
+
+  /// Stores a shared import's translation next to the saved recipe.
+  final Future<void> Function(String recipeId, RecipeTranslation translation)? saveTranslation;
+
+  CancelToken? _translateToken;
 
   final _waiting = Queue<ImportJob>();
   ImportJob? _current;
@@ -84,6 +99,7 @@ class ImportQueue {
     final current = _current;
     if (current != null && (id == null || id == current.id)) {
       _run?.cancel();
+      _translateToken?.cancel();
       return true;
     }
     final gone = _waiting.where((j) => j.id == id).toList();
@@ -93,6 +109,23 @@ class ImportQueue {
       host.dropped(j);
     }
     return gone.isNotEmpty;
+  }
+
+  /// Cancels the running job and drops every waiting one (the service then stops, see
+  /// [QueueHost.idle]). Returns how many jobs were stopped.
+  int cancelAll() {
+    final gone = _waiting.toList();
+    _waiting.clear();
+    for (final j in gone) {
+      _write(() => inbox.remove(j.id));
+      host.dropped(j);
+    }
+    final running = _current != null;
+    if (running) {
+      _run?.cancel();
+      _translateToken?.cancel();
+    }
+    return gone.length + (running ? 1 : 0);
   }
 
   void _write(Future<void> Function() w) {
@@ -166,6 +199,20 @@ class ImportQueue {
     ocrDataMissing: ocrDataMissing,
   );
 
+  /// Auto-translate after a successful import. Cancel or the time cap skip it (the recipe is
+  /// kept); any error becomes a note, never a failed import.
+  Future<AutoTranslation?> _translate(Recipe recipe, void Function(String) stage) async {
+    final token = _translateToken = CancelToken();
+    try {
+      return await autoTranslate!(recipe, token, stage);
+    } on Object catch (e) {
+      if (token.isCancelled) return const AutoTranslation(message: 'Translation was cancelled.');
+      return AutoTranslation(message: "Couldn't translate this recipe.", detail: '$e');
+    } finally {
+      _translateToken = null;
+    }
+  }
+
   Future<InboxEntry?> _runOne(ImportJob job) async {
     _status(job, ImportStatus.running, 'Starting…');
     final run = service.start(job.url, source: job.source, importId: job.id);
@@ -174,16 +221,24 @@ class ImportQueue {
     final timer = Timer(timeLimit, () {
       _timedOut = true;
       run.cancel();
+      _translateToken?.cancel();
     });
+    void stage(String stage) {
+      if (stage.isEmpty) return;
+      final text = '${stage[0].toUpperCase()}${stage.substring(1)}…';
+      host.progress(job, text, _waiting.length);
+      _status(job, ImportStatus.running, text);
+    }
+
     var last = run.current;
+    AutoTranslation? auto;
     try {
       await for (final s in run.states) {
         last = s;
-        if (s case ImportInProgress(stage: final stage?) when stage.isNotEmpty) {
-          final text = '${stage[0].toUpperCase()}${stage.substring(1)}…';
-          host.progress(job, text, _waiting.length);
-          _status(job, ImportStatus.running, text);
-        }
+        if (s case ImportInProgress(stage: final st?)) stage(st);
+      }
+      if (last case ImportSucceeded(:final recipe) when autoTranslate != null) {
+        auto = await _translate(recipe, stage);
       }
     } finally {
       timer.cancel();
@@ -194,6 +249,14 @@ class ImportQueue {
       case ImportSucceeded(:final recipe) when job.source == ImportSource.share:
         try {
           await saveRecipe(recipe); // the share sheet's quick flow: saved now, reviewed later
+          var (message, detail) = (auto?.message, auto?.detail);
+          if (auto?.translation case final t? when saveTranslation != null) {
+            try {
+              await saveTranslation!(recipe.id, t);
+            } on Object catch (e) {
+              (message, detail) = ("The translation couldn't be saved on this device.", '$e');
+            }
+          }
           entry = InboxEntry(
             id: job.id,
             source: job.source,
@@ -201,6 +264,8 @@ class ImportQueue {
             createdAt: now,
             savedRecipeId: recipe.id,
             title: recipe.title,
+            message: message,
+            detail: detail,
           );
         } on Object catch (e) {
           entry = _failed(
@@ -218,6 +283,9 @@ class ImportQueue {
           createdAt: now,
           recipe: recipe,
           title: recipe.title,
+          translation: auto?.translation,
+          message: auto?.message,
+          detail: auto?.detail,
         );
       case ImportFailed(:final kind, :final message, :final detail, :final ocrDataMissing):
         entry = _failed(job, kind, message, detail, ocrDataMissing: ocrDataMissing);

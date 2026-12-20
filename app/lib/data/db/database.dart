@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
 import '../recipe.dart';
+import '../translation.dart';
 
 part 'database.g.dart';
 
@@ -74,7 +75,23 @@ class Steps extends Table {
   IntColumn get timerSec => integer().nullable()();
 }
 
-@DriftDatabase(tables: [Recipes, IngredientGroups, Ingredients, Steps])
+/// v3: a recipe's text in another language. The original recipe is never changed. Search
+/// covers both ([searchTitle], [searchIngredients] go into recipe_search).
+@DataClassName('TranslationRow')
+class RecipeTranslations extends Table {
+  TextColumn get recipeId => text().references(Recipes, #id, onDelete: KeyAction.cascade)();
+  TextColumn get lang => text()();
+  TextColumn get payload => text()(); // RecipeTranslation JSON
+  TextColumn get searchTitle => text()();
+  TextColumn get searchIngredients => text()();
+  TextColumn get promptVersion => text()();
+  DateTimeColumn get createdAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {recipeId, lang};
+}
+
+@DriftDatabase(tables: [Recipes, IngredientGroups, Ingredients, Steps, RecipeTranslations])
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _open());
 
@@ -85,7 +102,7 @@ class AppDatabase extends _$AppDatabase {
       driftDatabase(name: 'sousbro', native: const DriftNativeOptions(shareAcrossIsolates: true));
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -102,6 +119,7 @@ class AppDatabase extends _$AppDatabase {
         await m.addColumn(recipes, recipes.editedAt);
         await m.addColumn(recipes, recipes.imagePath);
       }
+      if (from < 3) await m.createTable(recipeTranslations);
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA busy_timeout = 5000');
@@ -179,7 +197,66 @@ class AppDatabase extends _$AppDatabase {
       r.title,
       ingredientText,
     ]);
+    await _indexTranslations(r.id);
   });
+
+  /// One extra search row per translation, so a search in either language finds the recipe.
+  Future<void> _indexTranslations(String recipeId) => customStatement(
+    'INSERT INTO recipe_search (recipe_id, title, ingredients) '
+    'SELECT recipe_id, search_title, search_ingredients FROM recipe_translations WHERE recipe_id = ?',
+    [recipeId],
+  );
+
+  /// Stores (or replaces) [t] for [recipeId]. The recipe itself is not touched.
+  Future<void> saveTranslation(String recipeId, RecipeTranslation t) => transaction(() async {
+    await into(recipeTranslations).insertOnConflictUpdate(
+      RecipeTranslationsCompanion.insert(
+        recipeId: recipeId,
+        lang: t.lang,
+        payload: jsonEncode(t.toJson()),
+        searchTitle: t.title,
+        searchIngredients: t.searchIngredients,
+        promptVersion: t.promptVersion,
+        createdAt: t.createdAt,
+      ),
+    );
+    await _reindex(recipeId);
+  });
+
+  Future<void> deleteTranslation(String recipeId, String lang) => transaction(() async {
+    await (delete(recipeTranslations)..where((t) => t.recipeId.equals(recipeId) & t.lang.equals(lang))).go();
+    await _reindex(recipeId);
+  });
+
+  /// Rebuilds a recipe's search rows (original + translations) without touching the recipe.
+  Future<void> _reindex(String recipeId) async {
+    final r = await getRecipe(recipeId);
+    if (r == null) return;
+    await customStatement('DELETE FROM recipe_search WHERE recipe_id = ?', [recipeId]);
+    await customStatement('INSERT INTO recipe_search (recipe_id, title, ingredients) VALUES (?, ?, ?)', [
+      r.id,
+      r.title,
+      [for (final g in r.ingredientGroups) ...g.items.map((i) => i.item)].join('\n'),
+    ]);
+    await _indexTranslations(recipeId);
+  }
+
+  /// A recipe's translations, by language code.
+  Future<List<RecipeTranslation>> getTranslations(String recipeId) async {
+    final rows =
+        await (select(recipeTranslations)
+              ..where((t) => t.recipeId.equals(recipeId))
+              ..orderBy([(t) => OrderingTerm(expression: t.lang)]))
+            .get();
+    return [for (final row in rows) RecipeTranslation.fromJson(jsonDecode(row.payload) as Map<String, dynamic>)];
+  }
+
+  Stream<List<RecipeTranslation>> watchTranslations(String recipeId) =>
+      (select(recipeTranslations)..where((t) => t.recipeId.equals(recipeId))).watch().map(
+        (rows) =>
+            [for (final row in rows) RecipeTranslation.fromJson(jsonDecode(row.payload) as Map<String, dynamic>)]
+              ..sort((a, b) => a.lang.compareTo(b.lang)),
+      );
 
   /// Live list of recipes, newest first. A non-empty [query] searches titles and ingredients.
   Stream<List<RecipeSummary>> watchRecipes({String query = ''}) {
@@ -187,12 +264,14 @@ class AppDatabase extends _$AppDatabase {
     const cols = 'r.id, r.title, r.image_url, r.image_path, r.source_author, r.source_platform, r.source_url';
     final sql = match == null
         ? 'SELECT $cols FROM recipes r WHERE r.deleted_at IS NULL ORDER BY r.created_at DESC'
-        : 'SELECT $cols FROM recipe_search s JOIN recipes r ON r.id = s.recipe_id '
-              'WHERE recipe_search MATCH ? AND r.deleted_at IS NULL ORDER BY s.rank';
+        // A recipe has one search row per language: keep its best match once.
+        : 'SELECT $cols FROM (SELECT recipe_id, MIN(rank) AS best FROM recipe_search '
+              'WHERE recipe_search MATCH ? GROUP BY recipe_id) s JOIN recipes r ON r.id = s.recipe_id '
+              'WHERE r.deleted_at IS NULL ORDER BY s.best';
     return customSelect(
       sql,
       variables: [if (match != null) Variable.withString(match)],
-      readsFrom: {recipes},
+      readsFrom: {recipes, recipeTranslations},
     ).watch().map(
       (rows) => [
         for (final row in rows)

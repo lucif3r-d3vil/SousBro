@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 
 import '../data/recipe.dart';
+import '../data/translation.dart';
 import 'import_service.dart';
 
 /// Unreviewed drafts and failed imports wait this long.
@@ -37,6 +38,7 @@ class InboxEntry {
     this.message,
     this.detail,
     this.ocrDataMissing = false,
+    this.translation,
   }) : status = status ?? (failure == null ? ImportStatus.done : ImportStatus.failed),
        updatedAt = updatedAt ?? createdAt;
 
@@ -60,6 +62,11 @@ class InboxEntry {
 
   /// OCR was skipped because its language data isn't downloaded (the app offers it).
   final bool ocrDataMissing;
+
+  /// Auto-translate's result for a draft, saved with it from review. (Saved imports store
+  /// theirs in the DB right away.) On a done entry, [message] and [detail] say why
+  /// auto-translate failed, if it did.
+  final RecipeTranslation? translation;
 
   bool get ok => status == ImportStatus.done;
   bool get active => status == ImportStatus.queued || status == ImportStatus.running;
@@ -86,6 +93,7 @@ class InboxEntry {
         message: message,
         detail: detail,
         ocrDataMissing: ocrDataMissing,
+        translation: clearRecipe ? null : translation,
       );
 
   Map<String, Object?> toJson() => {
@@ -104,6 +112,7 @@ class InboxEntry {
     'message': message,
     'detail': detail,
     'ocr_data_missing': ocrDataMissing,
+    'translation': ?translation?.toJson(),
   };
 
   factory InboxEntry.fromJson(Map<String, dynamic> j) {
@@ -131,6 +140,9 @@ class InboxEntry {
       message: j['message'] as String?,
       detail: j['detail'] as String?,
       ocrDataMissing: j['ocr_data_missing'] == true,
+      translation: j['translation'] == null
+          ? null
+          : RecipeTranslation.fromJson(j['translation'] as Map<String, dynamic>),
     );
   }
 }
