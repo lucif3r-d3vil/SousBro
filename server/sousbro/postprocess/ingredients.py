@@ -93,10 +93,19 @@ _WORD_QTY_RE = re.compile(
 
 _TO_TASTE_RE = re.compile(
     r"[,(]?\s*(?:or\s+)?(?P<phrase>to taste|as needed|as required|as per taste|"
-    r"according to taste|for garnish(?:ing)?|optional)\s*\)?\s*$",
+    r"according to taste|for garnish(?:ing)?|for serving|to serve|optional)\s*\)?\s*$",
     re.IGNORECASE,
 )
 _PAREN_RE = re.compile(r"\(([^()]*)\)")
+_SIZE_RE = re.compile(
+    r"^(?P<size>extra[- ]large|extra[- ]small|small|medium|large|big|jumbo|heaped|heaping|level)"
+    r"\s+(?=\S)",
+    re.IGNORECASE,
+)
+# Count units that often come after the item: "1 small garlic clove", "2 celery stalks".
+_TRAILING_UNITS = {"clove", "sprig", "stalk", "head", "bunch"}
+_CONJUNCTION_RE = re.compile(r"\b(?:or|and)\b", re.IGNORECASE)
+_PREP_WORD_RE = re.compile(r"^\w+(?:ed|ly)$", re.IGNORECASE)  # chopped, finely, peeled...
 
 
 def normalize_fractions(text: str) -> str:
@@ -127,6 +136,27 @@ def _match_unit(text: str, *, has_quantity: bool) -> tuple[str | None, str]:
     rest = text[match.end() :].lstrip()
     rest = re.sub(r"^of\s+", "", rest, flags=re.IGNORECASE)
     return unit, rest
+
+
+def _split_item_and_note(text: str) -> tuple[str, str]:
+    """Split "onion, finely chopped" at the first comma, but keep lists together:
+    "paprika, sumac, or za'atar" and "salt, pepper and cumin" stay one item."""
+    parts = text.split(",")
+    for j in range(1, len(parts)):
+        part = parts[j].strip()
+        words = _CONJUNCTION_RE.sub(" ", part).split()
+        # List elements are short and aren't preparation words ("peeled", "thinly sliced").
+        if (
+            not words
+            or len(words) > 4
+            or any(_PREP_WORD_RE.match(w) for w in (words[0], words[-1]))
+        ):
+            break
+        # "A, B, or C" (conjunction leads the 3rd+ part) or "A, B and C" (inside the part)
+        conj = _CONJUNCTION_RE.search(part)
+        if conj and (j >= 2 or conj.start() > 0):
+            return ",".join(parts[: j + 1]), ",".join(parts[j + 1 :])
+    return parts[0], ",".join(parts[1:])
 
 
 def _clean(text: str) -> str:
@@ -160,8 +190,9 @@ def parse_ingredient(raw: str) -> Ingredient:
             candidate_rest = text[word.end() :]
             unit_after, _ = _match_unit(candidate_rest, has_quantity=True)
             is_article = word.group("word").lower() in ("a", "an")
-            # "a" / "an" only count as 1 when a unit follows ("a pinch of salt", not "a lemon").
-            if unit_after or not is_article:
+            # "a" / "an" count as 1 only before a unit or size ("a pinch of salt",
+            # "a large onion"), not on their own ("a few curry leaves").
+            if unit_after or _SIZE_RE.match(candidate_rest) or not is_article:
                 quantity = float(_WORD_NUMBERS[word.group("word").lower()])
                 text = candidate_rest
 
@@ -176,6 +207,12 @@ def parse_ingredient(raw: str) -> Ingredient:
         notes.insert(0, leading_paren.group(1).strip())
         text = text[leading_paren.end() :]
 
+    # "1 small garlic clove" / "2 large eggs": the size word becomes a note
+    size = _SIZE_RE.match(text) if quantity is not None else None
+    if size:
+        notes.append(size.group("size").lower())
+        text = text[size.end() :]
+
     unit, text = _match_unit(text, has_quantity=quantity is not None)
 
     # Parentheses become notes: "onion (about 1 medium)"
@@ -183,8 +220,15 @@ def parse_ingredient(raw: str) -> Ingredient:
     text = _PAREN_RE.sub(" ", text)
 
     # Text after the first comma is a note: "onion, finely chopped"
-    item, _, after_comma = text.partition(",")
+    item, after_comma = _split_item_and_note(text)
     item = _clean(item)
+
+    # "garlic clove" -> unit clove, item garlic
+    if unit is None and quantity is not None:
+        head, _, last = item.rpartition(" ")
+        trailing, leftover = _match_unit(last, has_quantity=True)
+        if head and trailing in _TRAILING_UNITS and not leftover:
+            unit, item = trailing, _clean(head)
     notes += [_clean(after_comma), *parens]
     if taste_note:
         notes.append(taste_note)

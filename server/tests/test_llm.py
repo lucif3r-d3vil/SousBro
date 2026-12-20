@@ -241,3 +241,18 @@ def test_page_text_is_delimited_and_delimiters_cannot_be_spoofed() -> None:
 
 def test_normalize_for_match() -> None:
     assert normalize_for_match("1½ Cups,  FLOUR!") == normalize_for_match("1 1/2 cups flour")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"error": {"message": "models/gemini-9 is not found", "code": 404}},
+        [{"error": {"message": "models/gemini-9 is not found", "code": 404}}],
+    ],
+)
+def test_model_not_found_reason(body: Any) -> None:
+    llm, _ = make_llm(httpx.Response(404, json=body))
+    result = extract_recipe(llm, PAGE, URL)
+    assert isinstance(result, NeedsLLMFallback)
+    assert "model not found, check SOUSBRO_LLM_MODEL" in result.reason
+    assert "models/gemini-9 is not found" in result.reason

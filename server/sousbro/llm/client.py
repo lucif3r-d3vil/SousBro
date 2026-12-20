@@ -27,6 +27,20 @@ def strip_code_fences(text: str) -> str:
     return text
 
 
+def _provider_message(resp: httpx.Response) -> str:
+    """Best-effort error message from an OpenAI-style (or Gemini list-wrapped) error body."""
+    try:
+        body: Any = resp.json()
+    except ValueError:
+        return resp.text[:300] or f"HTTP {resp.status_code}"
+    if isinstance(body, list) and body:
+        body = body[0]
+    error = body.get("error") if isinstance(body, dict) else None
+    if isinstance(error, dict) and isinstance(error.get("message"), str):
+        return str(error["message"])[:300]
+    return str(error or body)[:300]
+
+
 class LLMClient:
     def __init__(self, config: LLMConfig, http: httpx.Client | None = None) -> None:
         self.config = config
@@ -51,8 +65,13 @@ class LLMClient:
             self._json_mode = False
             del payload["response_format"]
             resp = self._post(payload)
+        if resp.status_code == 404:
+            raise LLMError(
+                f"model not found, check SOUSBRO_LLM_MODEL ({self.config.model!r}); "
+                f"provider said: {_provider_message(resp)}"
+            )
         if resp.status_code != 200:
-            raise LLMError(f"LLM HTTP {resp.status_code}: {resp.text[:200]}")
+            raise LLMError(f"LLM HTTP {resp.status_code}: {_provider_message(resp)}")
         try:
             content = resp.json()["choices"][0]["message"]["content"]
         except (ValueError, KeyError, IndexError, TypeError) as exc:
