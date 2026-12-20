@@ -14,6 +14,8 @@ class ImportOk(BaseModel):
 
     status: Literal["ok"] = "ok"
     recipe: Recipe
+    # "llm" imports are less reliable: the app shows a "check this import" hint.
+    extraction_method: Literal["schema", "llm"]
 
 
 class NeedsLLMFallback(BaseModel):

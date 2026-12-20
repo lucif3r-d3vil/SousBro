@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 
 NonNegFloat = Annotated[float, Field(ge=0)]
 NonNegInt = Annotated[int, Field(ge=0)]
@@ -31,9 +31,18 @@ class _Strict(BaseModel):
 class Ingredient(_Strict):
     raw: NonEmptyStr  # always kept so a bad parse never loses data
     quantity: NonNegFloat | None = None
+    quantity_max: NonNegFloat | None = None  # upper end of a range: "2-3 cloves" -> 2, 3
     unit: str | None = None
     item: NonEmptyStr
     note: str | None = None
+
+    @model_validator(mode="after")
+    def _check_range(self) -> Ingredient:
+        if self.quantity_max is not None and (
+            self.quantity is None or self.quantity_max < self.quantity
+        ):
+            raise ValueError("quantity_max needs quantity and must be >= quantity")
+        return self
 
 
 class IngredientGroup(_Strict):

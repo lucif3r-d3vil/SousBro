@@ -16,6 +16,8 @@ from sousbro.importers.web import (
     RobotsDisallowedError,
     WebImporter,
 )
+from sousbro.llm.client import LLMClient
+from sousbro.llm.config import LLMConfig
 from sousbro.schema.result import ImportResult
 
 _importer: WebImporter | None = None
@@ -24,12 +26,15 @@ _importer: WebImporter | None = None
 def get_importer() -> WebImporter:
     global _importer
     if _importer is None:
-        _importer = WebImporter()  # one per process, so robots.txt cache and rate limits persist
+        # One per process, so the robots.txt cache and rate limits persist.
+        config = LLMConfig.from_env()
+        _importer = WebImporter(llm=LLMClient(config) if config else None)
     return _importer
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    get_importer()  # fail fast on bad SOUSBRO_LLM_* config
     yield
     if _importer is not None:
         _importer.close()

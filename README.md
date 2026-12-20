@@ -42,6 +42,41 @@ The response is always HTTP 200 with a `status`:
 
 Errors: 400 invalid URL, 403 robots.txt disallows, 413 HTML too large, 502 network error or timeout.
 
+Recipes come from schema.org data when the page has it (`"extraction_method": "schema"`). Otherwise, if an LLM is configured, the page's main text is sent to it (`"extraction_method": "llm"`; the app shows a "check this import" hint). The LLM only copies ingredient lines; quantities and units come from SousBro's own deterministic parser, and lines that aren't in the page are rejected.
+
+## LLM fallback (optional)
+
+Any OpenAI-compatible API works: Ollama, OpenRouter, Gemini or OpenAI. Set these env vars (see `deploy/.env.example`):
+
+| Variable | Example | |
+|---|---|---|
+| `SOUSBRO_LLM_BASE_URL` | `http://localhost:11434/v1` | required to enable |
+| `SOUSBRO_LLM_MODEL` | `qwen2.5:7b` | required to enable |
+| `SOUSBRO_LLM_API_KEY` | | optional for Ollama |
+| `SOUSBRO_LLM_TIMEOUT` | `60` | seconds |
+
+Without them, SousBro works as before and returns `needs_llm_fallback` for pages without structured data.
+
+## Data model
+
+The Recipe JSON is the contract between server and app (close to schema.org `Recipe`):
+
+```
+Recipe {
+  id: uuid, title, description?, servings?, prep_min?, cook_min?, total_min?,
+  ingredient_groups: [{ name?, items: [{ raw, quantity?, quantity_max?, unit?, item, note? }] }],
+  steps: [{ text, timer_sec? }],
+  tags: [], cuisine?, meal_type?, diet: [],
+  nutrition?: { kcal?, protein_g?, carbs_g?, fat_g? },
+  image_url?, source_url?, source_author?, source_platform?,
+  language?, notes?, created_at, updated_at, deleted_at?
+}
+```
+
+- `raw` is the ingredient line exactly as the source wrote it. It is always kept.
+- Ranges use `quantity_max`: "2-3 cloves garlic" is `quantity: 2, quantity_max: 3, unit: "clove"`.
+- Units are canonical names: metric (`g`, `ml`, ...), US (`cup`, `tbsp`, `oz`, ...) and Indian kitchen measures (`katori`, `pinch`, ...).
+
 ## Development
 
 ```bash

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
+from bs4 import BeautifulSoup
 
 from sousbro.importers.web import (
     FetchError,
@@ -10,8 +13,11 @@ from sousbro.importers.web import (
     RobotsDisallowedError,
     WebImporter,
     looks_like_bot_wall,
+    main_text,
     parse_html,
 )
+from sousbro.llm.client import LLMClient
+from sousbro.llm.config import LLMConfig
 from sousbro.schema.result import Blocked, ImportOk, NeedsLLMFallback
 from tests.conftest import fixture_html, html_response
 
@@ -77,9 +83,8 @@ def test_every_ingredient_keeps_raw_text(fixture: str, url: str) -> None:
     recipe = _ok(parse_html(fixture_html(fixture), url)).recipe
     for group in recipe.ingredient_groups:
         for ing in group.items:
-            assert ing.raw
-            assert ing.item == ing.raw
-            assert ing.quantity is None and ing.unit is None
+            assert ing.raw  # raw is always kept, whatever the parser does
+            assert ing.item
 
 
 def test_page_without_recipe_needs_llm_fallback() -> None:
@@ -292,3 +297,83 @@ def test_import_html_validates_url(make_importer) -> None:  # type: ignore[no-un
     importer, _ = make_importer({})
     with pytest.raises(InvalidURLError):
         importer.import_html("notaurl", "<html></html>")
+
+
+# -- LLM fallback ----------------------------------------------------------------------
+
+LLM_PAGE = """<html><head><title>Dal Tadka</title>
+<meta property="og:image" content="/img/dal.jpg"></head><body>
+<header><nav>Home | Recipes | Shop</nav></header>
+<article><h1>Dal Tadka</h1><p>A weeknight dal from my grandmother. Serves 4.</p>
+<ul><li>1 katori toor dal</li><li>2-3 green chillies, slit</li><li>Salt to taste</li></ul>
+<p>Pressure cook the dal, then temper with ghee and chillies. This takes a while to get right
+but it is worth it every single time, trust me on this one.</p></article>
+<footer>© Blog</footer><script>track()</script></body></html>"""
+LLM_URL = "https://blog.example/dal-tadka"
+LLM_DRAFT = {
+    "title": "Dal Tadka",
+    "ingredient_groups": [
+        {"items": ["1 katori toor dal", "2-3 green chillies, slit", "Salt to taste"]}
+    ],
+    "steps": ["Pressure cook the dal, then temper with ghee and chillies."],
+}
+
+
+def _fake_llm(*contents: str) -> tuple[LLMClient, list[httpx.Request]]:
+    queue = list(contents)
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"choices": [{"message": {"content": queue.pop(0)}}]})
+
+    config = LLMConfig(base_url="http://llm.test/v1", model="m")
+    return LLMClient(config, http=httpx.Client(transport=httpx.MockTransport(handler))), seen
+
+
+def test_main_text_strips_chrome_and_keeps_content() -> None:
+    text = main_text(BeautifulSoup(LLM_PAGE, "html.parser"))
+    assert "1 katori toor dal" in text
+    assert "Home | Recipes" not in text and "track()" not in text and "© Blog" not in text
+
+
+def test_main_text_is_capped() -> None:
+    soup = BeautifulSoup(fixture_html("loveandlemons_about.html"), "html.parser")
+    text = main_text(soup, max_chars=500)
+    assert 0 < len(text) <= 500
+
+
+def test_llm_fallback_returns_ok_with_llm_method(make_importer) -> None:  # type: ignore[no-untyped-def]
+    llm, llm_calls = _fake_llm(json.dumps(LLM_DRAFT))
+    page = httpx.Response(200, headers={"content-type": "text/html"}, text=LLM_PAGE)
+    importer, _ = make_importer({LLM_URL: page}, llm=llm)
+    result = _ok(importer.import_url(LLM_URL))
+    assert result.extraction_method == "llm"
+    assert str(result.recipe.source_url) == LLM_URL
+    assert str(result.recipe.image_url) == "https://blog.example/img/dal.jpg"
+    assert result.recipe.source_platform == "blog.example"
+    assert result.recipe.ingredient_groups[0].items[0].unit == "katori"
+    assert "Home | Recipes" not in json.loads(llm_calls[0].content)["messages"][1]["content"]
+
+
+def test_schema_pages_do_not_call_llm(make_importer) -> None:  # type: ignore[no-untyped-def]
+    llm, llm_calls = _fake_llm()
+    importer, _ = make_importer({}, llm=llm)
+    result = _ok(importer.import_html(HUMMUS_URL, fixture_html("loveandlemons_hummus.html")))
+    assert result.extraction_method == "schema"
+    assert llm_calls == []
+
+
+def test_bot_wall_is_never_sent_to_llm(make_importer) -> None:  # type: ignore[no-untyped-def]
+    llm, llm_calls = _fake_llm()
+    importer, _ = make_importer({}, llm=llm)
+    assert isinstance(importer.import_html(HUMMUS_URL, CF_CHALLENGE), Blocked)
+    assert llm_calls == []
+
+
+def test_llm_failure_returns_needs_llm_fallback(make_importer) -> None:  # type: ignore[no-untyped-def]
+    llm, _ = _fake_llm("nope", "still nope")
+    importer, _ = make_importer({}, llm=llm)
+    result = importer.import_html(LLM_URL, LLM_PAGE)
+    assert isinstance(result, NeedsLLMFallback)
+    assert "invalid after retry" in result.reason

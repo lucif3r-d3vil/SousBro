@@ -16,10 +16,14 @@ from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import httpx
+from bs4 import BeautifulSoup
 from pydantic import ValidationError
 from recipe_scrapers import scrape_html
 
-from sousbro.schema.recipe import Ingredient, IngredientGroup, Nutrition, Recipe, Step
+from sousbro.llm.client import LLMClient
+from sousbro.llm.extract import extract_recipe
+from sousbro.postprocess.ingredients import parse_ingredient
+from sousbro.schema.recipe import IngredientGroup, Nutrition, Recipe, Step
 from sousbro.schema.result import Blocked, ImportOk, NeedsLLMFallback
 
 USER_AGENT = "SousBro/0.1 (self-hosted recipe saver)"
@@ -89,6 +93,7 @@ class WebImporter:
         min_interval: float = MIN_INTERVAL_PER_HOST,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
+        llm: LLMClient | None = None,
     ) -> None:
         self._client = client or httpx.Client(timeout=DEFAULT_TIMEOUT)
         self._client.headers["User-Agent"] = USER_AGENT
@@ -96,12 +101,15 @@ class WebImporter:
         self._min_interval = min_interval
         self._clock = clock
         self._sleep = sleep
+        self._llm = llm
         self._lock = threading.Lock()
         self._robots: dict[str, urllib.robotparser.RobotFileParser] = {}
         self._next_slot: dict[str, float] = {}
 
     def close(self) -> None:
         self._client.close()
+        if self._llm is not None:
+            self._llm.close()
 
     # -- public ---------------------------------------------------------------
 
@@ -111,7 +119,7 @@ class WebImporter:
             final_url, html = self.fetch(url)
         except BlockedError as exc:
             return Blocked(source_url=exc.url, http_status=exc.http_status, reason=exc.reason)
-        return _map_or_blocked(html, final_url, http_status=200)
+        return self._map(html, final_url, http_status=200)
 
     def import_html(self, url: str, html: str) -> ImportOk | NeedsLLMFallback | Blocked:
         """Map HTML fetched elsewhere (e.g. by the app). No fetch, no robots check."""
@@ -119,7 +127,7 @@ class WebImporter:
         size = len(html.encode("utf-8"))
         if size > self._max_bytes:
             raise HtmlTooLargeError(f"html too large ({size} bytes > {self._max_bytes})")
-        return _map_or_blocked(html, url, http_status=None)
+        return self._map(html, url, http_status=None)
 
     def fetch(self, url: str) -> tuple[str, str]:
         """Return (final_url, html). Follows redirects and checks robots.txt on each hop."""
@@ -144,6 +152,29 @@ class WebImporter:
                 raise FetchError(f"could not fetch {url}: {exc}") from exc
             return url, body.decode(encoding, errors="replace")
         raise FetchError(f"too many redirects (> {MAX_REDIRECTS})")
+
+    def _map(
+        self, html: str, url: str, *, http_status: int | None
+    ) -> ImportOk | NeedsLLMFallback | Blocked:
+        """schema.org first; bot walls are blocked; otherwise the LLM fallback, if configured."""
+        result = parse_html(html, url)
+        if isinstance(result, ImportOk):
+            return result
+        if looks_like_bot_wall(html):
+            return Blocked(source_url=url, http_status=http_status, reason="bot-wall page")
+        if self._llm is None:
+            return result
+        soup = BeautifulSoup(html, "html.parser")
+        image = _og_image(soup, url)
+        text = main_text(soup)
+        if not text:
+            return NeedsLLMFallback(source_url=url, reason="page has no readable text")
+        recipe = extract_recipe(self._llm, text, url, source_platform=_host(url))
+        if isinstance(recipe, NeedsLLMFallback):
+            return recipe
+        if image:
+            recipe.image_url = image  # type: ignore[assignment]  # validated on assignment
+        return ImportOk(recipe=recipe, extraction_method="llm")
 
     # -- politeness -------------------------------------------------------------
 
@@ -224,13 +255,45 @@ def looks_like_bot_wall(html: str) -> bool:
     return any(marker in head for marker in BOT_WALL_MARKERS)
 
 
-def _map_or_blocked(
-    html: str, url: str, *, http_status: int | None
-) -> ImportOk | NeedsLLMFallback | Blocked:
-    result = parse_html(html, url)
-    if isinstance(result, NeedsLLMFallback) and looks_like_bot_wall(html):
-        return Blocked(source_url=url, http_status=http_status, reason="bot-wall page")
-    return result
+MAX_LLM_TEXT_CHARS = 12_000
+_NOISE_TAGS = ("script", "style", "noscript", "svg", "nav", "aside", "form", "iframe", "button")
+_NOISE_SELECTORS = (
+    "body > header, body > footer, [role=banner], [role=navigation], [role=contentinfo]"
+)
+_MAIN_SELECTORS = (
+    '[itemtype*="schema.org/Recipe"]',
+    ".wprm-recipe-container",
+    ".tasty-recipes",
+    "article",
+    "main",
+    '[role="main"]',
+)
+
+
+def main_text(soup: BeautifulSoup, max_chars: int = MAX_LLM_TEXT_CHARS) -> str:
+    """Strip a page to its readable main text for the LLM (mutates `soup`)."""
+    for tag in soup(_NOISE_TAGS):
+        tag.decompose()
+    for tag in soup.select(_NOISE_SELECTORS):
+        tag.decompose()
+    title = soup.title.get_text(" ", strip=True) if soup.title else ""
+    root = soup.body or soup
+    for selector in _MAIN_SELECTORS:
+        candidate = soup.select_one(selector)
+        if candidate and len(candidate.get_text(strip=True)) >= 200:
+            root = candidate
+            break
+    lines = (" ".join(line.split()) for line in root.get_text("\n").splitlines())
+    text = "\n".join(line for line in lines if line)
+    if title and title not in text[:500]:
+        text = f"{title}\n{text}"
+    return text[:max_chars]
+
+
+def _og_image(soup: BeautifulSoup, base: str) -> str | None:
+    tag = soup.find("meta", attrs={"property": "og:image"})
+    content = tag.get("content") if tag else None
+    return _http_url(content, base=base)
 
 
 def parse_html(html: str, url: str) -> ImportOk | NeedsLLMFallback:
@@ -275,7 +338,7 @@ def parse_html(html: str, url: str) -> ImportOk | NeedsLLMFallback:
         return NeedsLLMFallback(
             source_url=url, reason=f"structured data failed validation ({exc.error_count()} errors)"
         )
-    return ImportOk(recipe=recipe)
+    return ImportOk(recipe=recipe, extraction_method="schema")
 
 
 def _safe(fn: Callable[[], Any]) -> Any:
@@ -313,11 +376,11 @@ def _dedupe(items: list[str]) -> list[str]:
 def _ingredient_groups(scraper: Any) -> list[IngredientGroup]:
     groups: list[IngredientGroup] = []
     for group in _safe(scraper.ingredient_groups) or []:
-        items = [Ingredient(raw=r, item=r) for r in _strings(getattr(group, "ingredients", None))]
+        items = [parse_ingredient(r) for r in _strings(getattr(group, "ingredients", None))]
         if items:
             groups.append(IngredientGroup(name=_text(getattr(group, "purpose", None)), items=items))
     if not groups:
-        items = [Ingredient(raw=r, item=r) for r in _strings(_safe(scraper.ingredients))]
+        items = [parse_ingredient(r) for r in _strings(_safe(scraper.ingredients))]
         if items:
             groups.append(IngredientGroup(items=items))
     return groups
