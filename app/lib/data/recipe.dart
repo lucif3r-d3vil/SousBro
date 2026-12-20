@@ -1,6 +1,6 @@
 import 'package:uuid/uuid.dart';
 
-/// Dart side of the server Recipe JSON contract (see CLAUDE.md "Core data model").
+/// The Recipe JSON contract: import, export and backup format (see CLAUDE.md "Core data model").
 /// `extractionMethod` is not part of the Recipe JSON: it comes from the import result.
 class Recipe {
   const Recipe({

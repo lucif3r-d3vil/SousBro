@@ -205,6 +205,10 @@ Future<void> showPasteLinkSheet(BuildContext context) async {
           Navigator.of(sheetContext).pop();
           context.push('/recipe/$id');
         },
+        onOpenSettings: () {
+          Navigator.of(sheetContext).pop();
+          context.push('/settings');
+        },
         onClose: () => Navigator.of(sheetContext).pop(),
       ),
     ),
@@ -212,9 +216,15 @@ Future<void> showPasteLinkSheet(BuildContext context) async {
 }
 
 class _PasteLinkFlow extends StatefulWidget {
-  const _PasteLinkFlow({required this.initialUrl, required this.onOpen, required this.onClose});
+  const _PasteLinkFlow({
+    required this.initialUrl,
+    required this.onOpen,
+    required this.onOpenSettings,
+    required this.onClose,
+  });
   final String initialUrl;
   final void Function(String recipeId) onOpen;
+  final VoidCallback onOpenSettings;
   final VoidCallback onClose;
 
   @override
@@ -246,6 +256,7 @@ class _PasteLinkFlowState extends State<_PasteLinkFlow> {
       return ImportPanel(
         url: url,
         onClose: widget.onClose,
+        onOpenSettings: widget.onOpenSettings,
         successBuilder: (context, saved) {
           // Hand over to the recipe page once the frame is done.
           WidgetsBinding.instance.addPostFrameCallback((_) => widget.onOpen(saved.id));

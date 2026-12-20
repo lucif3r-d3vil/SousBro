@@ -7,7 +7,7 @@ import '../recipe.dart';
 
 part 'database.g.dart';
 
-// Tables mirror the server Recipe schema. The device DB is the source of truth.
+// Tables mirror the Recipe JSON contract (CLAUDE.md "Core data model"). The device DB is the source of truth.
 
 @DataClassName('RecipeRow')
 class Recipes extends Table {

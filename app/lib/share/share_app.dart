@@ -71,6 +71,12 @@ class _ShareSheetState extends State<_ShareSheet> {
     _close();
   }
 
+  /// Hands over to the app's Settings screen (the share sheet has no settings of its own).
+  Future<void> _openSettings() async {
+    await launchUrl(Uri.parse('sousbro://open/settings'), mode: LaunchMode.externalApplication);
+    _close();
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -82,6 +88,7 @@ class _ShareSheetState extends State<_ShareSheet> {
         key: ValueKey(_shareCount),
         url: url,
         onClose: _close,
+        onOpenSettings: _openSettings,
         successBuilder: (context, saved) => _Saved(recipe: saved, onOpen: () => _openInApp(saved), onDone: _close),
       );
     } else {

@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../data/recipe.dart';
 import '../providers.dart';
-import 'import_client.dart';
+import '../settings/ai_settings.dart';
+import 'import_service.dart';
 
 /// First http(s) URL in shared text ("Check out this reel! https://..."), or null.
 String? extractFirstUrl(String text) {
@@ -16,10 +18,19 @@ String? extractFirstUrl(String text) {
 /// Runs one import and shows its progress. On success the recipe is saved to the device DB,
 /// then [successBuilder] decides what to show (the share sheet and the app differ).
 class ImportPanel extends ConsumerStatefulWidget {
-  const ImportPanel({super.key, required this.url, required this.onClose, required this.successBuilder});
+  const ImportPanel({
+    super.key,
+    required this.url,
+    required this.onClose,
+    required this.successBuilder,
+    required this.onOpenSettings,
+  });
 
   final String url;
   final VoidCallback onClose;
+
+  /// Opens the AI settings (the share sheet hands over to the app for this).
+  final VoidCallback onOpenSettings;
   final Widget Function(BuildContext context, Recipe saved) successBuilder;
 
   @override
@@ -41,7 +52,7 @@ class _ImportPanelState extends ConsumerState<ImportPanel> {
 
   void _start() {
     _sub?.cancel();
-    final run = ref.read(importClientProvider).start(widget.url);
+    final run = ref.read(importServiceProvider).start(widget.url);
     _run = run;
     setState(() {
       _state = run.current;
@@ -97,6 +108,8 @@ class _ImportPanelState extends ConsumerState<ImportPanel> {
         detail: detail,
         onClose: widget.onClose,
         onRetry: _retryable(kind) ? _start : null,
+        needsAiKey: kind == ImportFailure.needsAiKey,
+        onOpenSettings: widget.onOpenSettings,
       ),
       _ => Column(
         mainAxisSize: MainAxisSize.min,
@@ -121,27 +134,37 @@ class _ImportPanelState extends ConsumerState<ImportPanel> {
 
   static bool _retryable(ImportFailure kind) => switch (kind) {
     ImportFailure.invalidUrl ||
-    ImportFailure.robotsDisallowed ||
+    ImportFailure.notHtml ||
     ImportFailure.tooLarge ||
-    ImportFailure.needsLlmFallback => false,
-    _ => true,
+    ImportFailure.noRecipe ||
+    ImportFailure.videoNotYet => false,
+    _ => true, // includes needsAiKey: try again after adding a key
   };
 
   static String _stageText(ImportState s) => switch (s) {
-    ImportInProgress(queued: true) => 'Waiting in line…',
-    ImportInProgress(progress: final p?) when p.isNotEmpty => '${p[0].toUpperCase()}${p.substring(1)}…',
-    ImportInProgress() => 'Reading the recipe…',
-    _ => 'Sending link to your server…',
+    ImportInProgress(stage: final p?) when p.isNotEmpty => '${p[0].toUpperCase()}${p.substring(1)}…',
+    _ => 'Starting…',
   };
 }
 
-/// A failed import: friendly message, plus the server's detail behind a small "Details" toggle.
+/// A failed import: friendly message, plus the technical detail behind a small "Details" toggle.
+/// [needsAiKey] adds a link to get a free key and a button to open Settings.
 class ImportFailureView extends StatefulWidget {
-  const ImportFailureView({super.key, required this.message, this.detail, required this.onClose, this.onRetry});
+  const ImportFailureView({
+    super.key,
+    required this.message,
+    this.detail,
+    required this.onClose,
+    this.onRetry,
+    this.needsAiKey = false,
+    this.onOpenSettings,
+  });
   final String message;
   final String? detail;
   final VoidCallback onClose;
   final VoidCallback? onRetry;
+  final bool needsAiKey;
+  final VoidCallback? onOpenSettings;
 
   @override
   State<ImportFailureView> createState() => _ImportFailureViewState();
@@ -168,6 +191,15 @@ class _ImportFailureViewState extends State<ImportFailureView> {
         ),
         const SizedBox(height: 12),
         Text(widget.message, style: theme.textTheme.bodyLarge),
+        if (widget.needsAiKey) ...[
+          const SizedBox(height: 4),
+          TextButton.icon(
+            onPressed: () => launchUrl(Uri.parse(freeKeyUrl), mode: LaunchMode.externalApplication),
+            style: TextButton.styleFrom(padding: EdgeInsets.zero),
+            icon: const Icon(Icons.open_in_new, size: 18),
+            label: const Text('Get a free key at aistudio.google.com'),
+          ),
+        ],
         if (hasDetail) ...[
           const SizedBox(height: 4),
           TextButton.icon(
@@ -193,6 +225,10 @@ class _ImportFailureViewState extends State<ImportFailureView> {
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
             TextButton(onPressed: widget.onClose, child: const Text('Close')),
+            if (widget.needsAiKey && widget.onOpenSettings != null) ...[
+              const SizedBox(width: 8),
+              OutlinedButton(onPressed: widget.onOpenSettings, child: const Text('Settings')),
+            ],
             if (widget.onRetry != null) ...[
               const SizedBox(width: 8),
               FilledButton(onPressed: widget.onRetry, child: const Text('Try again')),
