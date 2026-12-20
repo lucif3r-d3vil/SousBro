@@ -17,9 +17,9 @@
 SousBro is a free, open-source recipe saver for Android. Share a link from a food blog, YouTube or
 Instagram, and SousBro turns it into a clean, structured recipe that lives on your phone.
 
-> **Status: early preview.** Importing works today: get
-> [SousBro 0.1.0](https://github.com/lucif3r-d3vil/SousBro/releases/tag/v0.1.0). Editing, scaling,
-> cook mode and meal planning are on the [roadmap](#roadmap).
+> **Status: preview.** Importing, reviewing, editing and translating recipes work today: get
+> [SousBro 0.2.0](https://github.com/lucif3r-d3vil/SousBro/releases/tag/v0.2.0). Scaling,
+> cookbooks, cook mode and meal planning are on the [roadmap](#roadmap).
 
 ## Why SousBro
 
@@ -39,7 +39,20 @@ Instagram, and SousBro turns it into a clean, structured recipe that lives on yo
   from the page, and lines that aren't on the page are rejected.
 - **Video import** from YouTube (videos, Shorts, youtu.be links) and Instagram reels and posts. TikTok
   and Facebook links go through the same path but have had less testing. If the caption already
-  lists the ingredients, only the caption is read.
+  lists the ingredients, only the caption is read. Otherwise Gemini watches short clips (reading
+  on-screen text as well as speech) or listens to longer ones.
+- **Review before saving.** Every import ends on an edit screen. Saved recipes can be edited,
+  duplicated or deleted (with Undo).
+- **Background imports.** Shared links import in the background with a notification, one after
+  another. The Imports screen lists every import with Cancel, Retry, Details and Clear.
+- **Retries and fallbacks with cost safety.** Busy providers are retried, then your fallback models
+  and providers are tried. Fallbacks never use a paid model unless you allow it.
+- **On-device OCR fallback** (English, Hindi, Marathi) for videos no AI model could read, with
+  language data downloaded only after you agree.
+- **Translation** of saved recipes (English, Hindi, Marathi and more) with your AI key. Quantities and
+  units are kept exactly, the original is never changed, and search covers both. New imports can be
+  translated automatically.
+- **Themes:** System, Light, Dark and AMOLED black.
 - **Ingredient parsing** into quantity, range, unit, item and note, including fractions ("1½"),
   ranges ("2-3 cloves") and Indian kitchen measures (katori, pinch). The original line is always kept.
 - **Your recipe list** with search across titles and ingredients, and a recipe page that always shows
@@ -56,20 +69,22 @@ link ─► clean tracking params ─┬─► web page ─► schema.org data? 
                                │
                                └─► video link ─► yt-dlp reads title + caption
                                      ├─ caption lists ingredients ─► your AI reads the caption ─► recipe
-                                     └─ otherwise (Gemini) ─► the video's audio, or a public YouTube
-                                        link, plus the caption ─► Gemini ─► recipe
+                                     ├─ otherwise (Gemini) ─► a short clip (video + sound), the audio,
+                                     │  or a public YouTube link, plus the caption ─► Gemini ─► recipe
+                                     └─ no model could read it ─► on-device OCR + caption ─► your AI
 ```
 
 Quantities and units always come from SousBro's own rule-based parser, never from the AI, so scaling
 (coming soon) works on numbers you can trust. Videos are read with
-[yt-dlp](https://github.com/yt-dlp/yt-dlp) on the phone. Audio is sent to Gemini's API and deleted
-right after. Other AI providers get the caption only.
+[yt-dlp](https://github.com/yt-dlp/yt-dlp) on the phone. Clips and audio are sent to Gemini's API and
+deleted right after. Other AI providers get the caption (and OCR text) only. Busy providers are
+retried, then your fallbacks are tried; every attempt is listed in the import's Details.
 
 ## Getting started
 
 1. **Install the app.** Download the latest APK from
-   [Releases](https://github.com/lucif3r-d3vil/SousBro/releases/tag/v0.1.0) (currently 0.1.0, an early
-   preview). Most phones need `app-arm64-v8a-release.apk`. The release notes list the signing
+   [Releases](https://github.com/lucif3r-d3vil/SousBro/releases/tag/v0.2.0) (currently 0.2.0, a
+   preview; it installs over 0.1.0 and keeps your recipes). Most phones need `app-arm64-v8a-release.apk`. The release notes list the signing
    certificate's SHA-256 so you can verify it. Or [build it from source](#build-from-source).
 2. **Get a free Gemini API key** at [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
    You only need it for pages without recipe data and for videos.
@@ -105,8 +120,9 @@ automatic updates off by default (they can still be switched on in Settings).
 |---|---|---|
 | The recipe site or video platform | A normal HTTPS request for the page or video, like a browser. For videos: metadata, and the audio when needed | When you import a link |
 | Where the recipe's photo is hosted | A request for the photo | When a recipe is shown |
-| Your AI provider (e.g. Google for Gemini) | The page's text, or a video's title and caption, plus its audio or YouTube link (Gemini only). Your API key, to that provider only | Only when an import needs AI |
+| Your AI providers (e.g. Google for Gemini; fallbacks only if you stored their keys) | The page's text, or a video's title and caption, plus a short clip, its audio or YouTube link (Gemini), or on-device OCR text. A recipe's text when you translate it. Your API key, to that provider only | Only when an import or translation needs AI |
 | GitHub (`api.github.com`, `github.com`) | An update check and download for yt-dlp | Once a week when you import a video (can be turned off), or when you tap **Update video engine** |
+| GitHub (`github.com/tesseract-ocr`, `raw.githubusercontent.com`) | A download of the OCR language data, checked against pinned checksums | Once, only after you agree |
 
 **What never leaves your phone:** your recipe collection and your API key (kept in Android's
 encrypted storage, never in logs or exports). There are no analytics, no crash reporting, no ads and
@@ -114,8 +130,7 @@ no SousBro servers.
 
 ## Roadmap
 
-- Import review screen: check and fix an import before it's saved
-- Recipe editing, cookbooks, tags, scaling and a metric/US toggle
+- Cookbooks, tags, scaling and a metric/US toggle
 - Cook mode with step timers
 - Meal planner and a merged grocery list
 - Instagram login, for reels that need you to be signed in
