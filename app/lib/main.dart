@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'app.dart';
 import 'data/db/database.dart';
 import 'data/image_store.dart';
+import 'import/background_import.dart';
 import 'providers.dart';
 import 'share/share_app.dart';
 
@@ -35,7 +36,15 @@ Future<void> main() async {
   final images = await ImageStore.open();
   // Deleted recipes stay restorable for 30 days, then go for good (with their photos).
   unawaited(purgeTombstones(db, images).catchError((Object _) => 0));
-  runApp(ProviderScope(overrides: await _overrides(db, images), child: const SousBroApp()));
+  // In-app imports run under a foreground service; its "ready" notification goes once the app is open.
+  final background = BackgroundImport();
+  AppLifecycleListener(onResume: background.clearResult);
+  runApp(
+    ProviderScope(
+      overrides: [...await _overrides(db, images), backgroundImportProvider.overrideWithValue(background)],
+      child: const SousBroApp(),
+    ),
+  );
 }
 
 /// Entry point for ShareImportActivity: a bottom sheet over the app that shared the link.

@@ -64,18 +64,25 @@ class _ShareSheetState extends State<_ShareSheet> {
     super.dispose();
   }
 
-  void _close() => SystemNavigator.pop();
+  /// Ends ShareImportActivity with finish() (cleaner than popping the engine on HyperOS).
+  Future<void> _close() async {
+    try {
+      await const MethodChannel('sousbro/share').invokeMethod<void>('finish');
+    } on MissingPluginException {
+      await SystemNavigator.pop();
+    }
+  }
 
   /// Opens the saved recipe in the app's editor, for users who want to check the import.
   Future<void> _reviewInApp(Recipe saved) async {
     await launchUrl(Uri.parse('sousbro://open/recipe/${saved.id}/edit'), mode: LaunchMode.externalApplication);
-    _close();
+    await _close();
   }
 
   /// Hands over to the app's Settings screen (the share sheet has no settings of its own).
   Future<void> _openSettings() async {
     await launchUrl(Uri.parse('sousbro://open/settings'), mode: LaunchMode.externalApplication);
-    _close();
+    await _close();
   }
 
   @override
@@ -109,7 +116,8 @@ class _ShareSheetState extends State<_ShareSheet> {
     }
 
     return Scaffold(
-      backgroundColor: Colors.black38,
+      // The system dims the app behind (ShareSheetTheme), so no Flutter scrim on top of it.
+      backgroundColor: Colors.transparent,
       body: Stack(
         children: [
           // Tap outside the sheet to dismiss (cancels a running import).

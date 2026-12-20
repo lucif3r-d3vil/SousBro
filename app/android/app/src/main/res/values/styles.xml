@@ -19,11 +19,17 @@
     <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
         <item name="android:windowBackground">?android:colorBackground</item>
     </style>
-    <!-- Transparent window for ShareImportActivity: the sharing app stays visible behind the sheet. -->
+    <!-- ShareImportActivity: a full-screen, non-floating window whose only see-through part is the
+         system-dimmed scrim behind the bottom sheet that Flutter draws (no floating frame). -->
     <style name="ShareSheetTheme" parent="@android:style/Theme.Translucent.NoTitleBar">
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowIsTranslucent">true</item>
-        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowFullscreen">false</item>
+        <item name="android:windowCloseOnTouchOutside">false</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.45</item>
         <item name="android:windowAnimationStyle">@null</item>
     </style>
 </resources>
