@@ -15,7 +15,8 @@ import java.util.concurrent.Executors
 /**
  * Platform channel for video import (lib/import/video/video_bridge.dart).
  *
- * Wraps youtubedl-android: yt-dlp metadata, the smallest audio download (no ffmpeg) and yt-dlp
+ * Wraps youtubedl-android: yt-dlp metadata, single-file downloads chosen by Dart (a small
+ * video-only stream, an audio-only stream or a muxed file; no merging, so no ffmpeg) and yt-dlp
  * self-updates. Every download goes into cacheDir/video/<processId>/, which Dart deletes with
  * `cleanup` after each import (and this side deletes on failure). yt-dlp errors are passed to
  * Dart as-is (code "ytdlp") so the classifier there decides blocked/network/failed.
@@ -28,8 +29,15 @@ class VideoBridge private constructor(private val appContext: Context) : MethodC
             "isReady" -> result.success(ready)
             "ensureReady" -> work(result) { ensureReady(); YoutubeDL.version(appContext) }
             "getInfo" -> work(result) { getInfo(call.arg("url"), call.arg("processId")) }
-            "downloadAudio" -> work(result) {
-                downloadAudio(call.arg("url"), call.arg("processId"), call.argument<Number>("maxBytes")!!.toLong())
+            "download" -> work(result) {
+                download(
+                    call.arg("url"),
+                    call.arg("processId"),
+                    call.arg("name"),
+                    call.arg("format"),
+                    call.arg("sort"),
+                    call.argument<Number>("maxBytes")!!.toLong(),
+                )
             }
             "cancel" -> result.success(YoutubeDL.destroyProcessById(call.arg("processId")))
             "cleanup" -> work(result) { File(videoCacheDir(), safeId(call.arg("processId"))).deleteRecursively() }
@@ -70,28 +78,30 @@ class VideoBridge private constructor(private val appContext: Context) : MethodC
     }
 
     /**
-     * The smallest single file with audio: audio-only when offered, else the smallest muxed file.
-     * No merging and no post-processing, so no ffmpeg. Returns the file's absolute path.
+     * One file picked by yt-dlp's [format] selector and [sort] order, saved as `<name>.<ext>` in this
+     * import's folder (several downloads of one import share it). No merging and no post-processing,
+     * so no ffmpeg. Returns the file's absolute path.
      */
-    private fun downloadAudio(url: String, processId: String, maxBytes: Long): String {
+    private fun download(url: String, processId: String, name: String, format: String, sort: String, maxBytes: Long): String {
         ensureReady()
         val dir = File(videoCacheDir(), safeId(processId))
-        dir.deleteRecursively()
+        val base = safeId(name)
         dir.mkdirs()
+        fun mine() = dir.listFiles()?.filter { it.isFile && it.name.startsWith("$base.") }.orEmpty()
+        mine().forEach { it.delete() }
         try {
             val request = baseRequest(url)
-                .addOption("-f", "ba/b")
-                .addOption("-S", "+size,+br")
+                .addOption("-f", format)
+                .addOption("-S", sort)
                 .addOption("--max-filesize", maxBytes)
                 .addOption("--no-part")
                 .addOption("--force-overwrites")
-                .addOption("-o", File(dir, "audio.%(ext)s").absolutePath)
+                .addOption("-o", File(dir, "$base.%(ext)s").absolutePath)
             YoutubeDL.getInstance().execute(request, processId, null)
-            val file = dir.listFiles()?.filter { it.isFile && it.length() > 0 }?.maxByOrNull { it.length() }
+            return mine().filter { it.length() > 0 }.maxByOrNull { it.length() }?.absolutePath
                 ?: throw YoutubeDLException("download produced no file (over the size limit or unavailable)")
-            return file.absolutePath
         } catch (e: Throwable) {
-            dir.deleteRecursively()
+            mine().forEach { it.delete() }
             throw e
         }
     }

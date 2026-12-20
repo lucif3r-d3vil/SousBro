@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sousbro/import/llm/client.dart';
 import 'package:sousbro/import/llm/gemini.dart';
+import 'package:sousbro/import/llm/trace.dart';
 import 'package:sousbro/settings/ai_settings.dart';
 
 import 'helpers/fake_http.dart';
@@ -49,7 +50,7 @@ final messages = [
 
 void main() {
   test('request: system instruction, media first on the first user turn, model role, JSON mode', () {
-    final c = GeminiNativeClient(ai, media: const YoutubeMedia('https://www.youtube.com/watch?v=abcDEF12345'));
+    final c = GeminiNativeClient(ai, media: const [YoutubeMedia('https://www.youtube.com/watch?v=abcDEF12345')]);
     final body = c.buildRequest(messages);
     expect(body['systemInstruction'], {
       'parts': [
@@ -68,12 +69,178 @@ void main() {
     expect(body['generationConfig'], {'temperature': 0, 'responseMimeType': 'application/json'});
   });
 
-  test('inline audio is base64 with its MIME type; muxed video gets low fps', () {
-    final audio = InlineMedia(Uint8List.fromList([1, 2, 3]), 'audio/m4a').toPart();
+  test('inline audio is base64 with its MIME type; video parts carry their fps, audio none', () {
+    final audio = InlineMedia(Uint8List.fromList([1, 2, 3]), 'audio/m4a', fps: 1).toPart();
     expect(audio, {
       'inlineData': {'mimeType': 'audio/m4a', 'data': 'AQID'},
     });
-    expect(const FileMedia('u', 'video/mp4').toPart()['videoMetadata'], {'fps': 0.2});
+    expect(const FileMedia('u', 'video/mp4', fps: clipFps).toPart()['videoMetadata'], {'fps': 1.0});
+    expect(const FileMedia('u', 'video/mp4').toPart().containsKey('videoMetadata'), isFalse);
+  });
+
+  test('silent video + its audio: two parts before the text, MEDIUM resolution', () {
+    final c = GeminiNativeClient(
+      ai,
+      media: [
+        InlineMedia(Uint8List.fromList([1]), 'video/mp4', fps: clipFps),
+        InlineMedia(Uint8List.fromList([2]), 'audio/m4a', fps: clipFps),
+      ],
+      requestedResolution: MediaResolution.medium,
+    );
+    final body = c.buildRequest(messages);
+    final parts = ((body['contents'] as List).first as Map)['parts'] as List;
+    expect(parts.map((p) => (p as Map).keys.toSet()), [
+      {'inlineData', 'videoMetadata'},
+      {'inlineData'},
+      {'text'},
+    ]);
+    expect((body['generationConfig'] as Map)['mediaResolution'], 'MEDIA_RESOLUTION_MEDIUM');
+  });
+
+  test('MEDIUM rejected by the model: retried once with LOW', () async {
+    final bodies = <Map<String, Object?>>[];
+    final adapter = FakeAdapter({
+      generateUrl: (req) {
+        final body = jsonDecode(req.data as String) as Map<String, Object?>;
+        bodies.add(body);
+        final res = (body['generationConfig'] as Map)['mediaResolution'];
+        return res == 'MEDIA_RESOLUTION_MEDIUM'
+            ? geminiReply({
+                'error': {'message': 'Invalid value at generation_config.media_resolution'},
+              }, status: 400)(req)
+            : geminiReply(textReply('{"title": "x"}'))(req);
+      },
+    });
+    final c = GeminiNativeClient(ai, dio: fakeDio(adapter), requestedResolution: MediaResolution.medium);
+    expect(await c.chatJson(messages), '{"title": "x"}');
+    expect(bodies.map((b) => (b['generationConfig'] as Map)['mediaResolution']), [
+      'MEDIA_RESOLUTION_MEDIUM',
+      'MEDIA_RESOLUTION_LOW',
+    ]);
+    expect(c.resolution, MediaResolution.low);
+    expect(c.trace.toString(), contains('rejected MEDIA_RESOLUTION_MEDIUM'));
+  });
+
+  test('other 400s are not retried', () async {
+    final adapter = FakeAdapter({
+      generateUrl: geminiReply({
+        'error': {'message': 'Request payload size exceeds the limit'},
+      }, status: 400),
+    });
+    final c = GeminiNativeClient(ai, dio: fakeDio(adapter), requestedResolution: MediaResolution.medium);
+    await expectLater(c.chatJson(messages), throwsA(isA<LlmError>().having((e) => e.statusCode, 'status', 400)));
+    expect(adapter.requests, hasLength(1));
+  });
+
+  group('network failures are told apart, with their cause', () {
+    Future<LlmError> err(Route r) async {
+      final c = GeminiNativeClient(ai, dio: fakeDio(FakeAdapter({generateUrl: r})));
+      try {
+        await c.chatJson(messages);
+      } on LlmError catch (e) {
+        return e;
+      }
+      fail('no error');
+    }
+
+    test('connection closed before the answer: network, cause kept, URL query dropped', () async {
+      final e = await err(
+        (req) => throw DioException.connectionError(
+          requestOptions: req,
+          reason: 'Connection closed before full header was received',
+          error: HttpException(
+            'Connection closed before full header was received',
+            uri: Uri.parse('$generateUrl?key=secret-key&sig=TOKEN'),
+          ),
+        ),
+      );
+      expect(e.kind, LlmErrorKind.network);
+      expect(e.statusCode, isNull);
+      expect(e.message, contains('Connection closed before full header was received'));
+      expect(e.message, isNot(contains('secret-key')));
+      expect(e.message, isNot(contains('TOKEN')));
+    });
+
+    test('no answer in time: timeout', () async {
+      final e = await err(fails(DioExceptionType.receiveTimeout));
+      expect(e.kind, LlmErrorKind.timeout);
+      expect(e.message, contains('waiting for the answer'));
+    });
+
+    test('HTTP error: http kind with status and provider message', () async {
+      final e = await err(
+        geminiReply({
+          'error': {'message': 'The model is overloaded'},
+        }, status: 503),
+      );
+      expect((e.kind, e.statusCode, e.message), (LlmErrorKind.http, 503, 'LLM HTTP 503: The model is overloaded'));
+    });
+  });
+
+  group('trace', () {
+    test('redactUrl keeps scheme, host and path only', () {
+      expect(redactUrl('https://cdn.example/v/clip.mp4?oe=1&_nc_sig=abc#t=3'), 'https://cdn.example/v/clip.mp4');
+      expect(redactUrl('https://user:pw@h.example:8443/p?q'), 'https://h.example:8443/p');
+      expect(scrubUrls('failed, uri = https://h.example/u?upload_id=T1 and http://x.example/?a=b'), 'failed, uri = https://h.example/u and http://x.example/');
+    });
+
+    test('never holds the key, auth headers, signed query strings or media bytes', () async {
+      final tmp = Directory.systemTemp.createTempSync('sousbro-trace-test-');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final marker = utf8.encode('MEDIA-BYTES-MARKER-0123456789');
+      final big = File('${tmp.path}/clip.mp4')..writeAsBytesSync(marker);
+      const uploadUrl = '$geminiUploadBase/files?upload_id=UPLOADTOKEN&upload_protocol=resumable';
+      final adapter = FakeAdapter({
+        '$geminiUploadBase/files': (_) => ResponseBody.fromString(
+          '{}',
+          200,
+          headers: {
+            'x-goog-upload-url': [uploadUrl],
+          },
+        ),
+        uploadUrl: geminiReply({
+          'file': {'name': 'files/abc', 'uri': '$geminiNativeBase/files/abc?sig=FILETOKEN', 'state': 'ACTIVE'},
+        }),
+        '$geminiNativeBase/files/abc': (_) => ResponseBody.fromString('{}', 200),
+        generateUrl: geminiReply({
+          'error': {'message': 'Bad media https://cdn.example/x.mp4?oh=CDNTOKEN secret-key'},
+        }, status: 400),
+      });
+      final trace = AiTrace(secrets: [ai.apiKey], echo: false);
+      final files = GeminiFiles(ai.apiKey, dio: fakeDio(adapter), pollInterval: Duration.zero, trace: trace);
+      final f = await files.upload(big.path, 'video/mp4');
+      final c = GeminiNativeClient(
+        ai,
+        dio: fakeDio(adapter),
+        trace: trace,
+        media: [
+          FileMedia(f.uri, 'video/mp4', fps: clipFps, sizeBytes: marker.length),
+          InlineMedia(Uint8List.fromList(marker), 'audio/m4a'),
+          const YoutubeMedia('https://www.youtube.com/watch?v=abcDEF12345'),
+        ],
+      );
+      await expectLater(c.chatJson(messages), throwsA(isA<LlmError>()));
+      await files.delete(f.name);
+
+      final text = trace.toString();
+      expect(text, contains('generate -> HTTP 400'));
+      expect(text, contains('upload bytes POST $geminiUploadBase/files '));
+      for (final banned in [
+        'secret-key',
+        'x-goog-api-key',
+        'Authorization',
+        'UPLOADTOKEN',
+        'FILETOKEN',
+        'CDNTOKEN',
+        'abcDEF12345',
+        '?',
+        'MEDIA-BYTES-MARKER',
+        base64Encode(marker),
+        base64Encode(marker).substring(0, 16),
+      ]) {
+        expect(text, isNot(contains(banned)), reason: banned);
+      }
+    });
   });
 
   test('posts to the native endpoint with the key in x-goog-api-key only; skips thought parts', () async {
@@ -178,8 +345,52 @@ void main() {
         '$geminiNativeBase/files/abc': (_) => ResponseBody.fromString('{}', 200),
       });
       final files = GeminiFiles('k', dio: fakeDio(adapter));
-      await expectLater(files.upload(path, 'audio/webm'), throwsA(isA<LlmError>()));
+      await expectLater(
+        files.upload(path, 'audio/webm'),
+        throwsA(isA<LlmError>().having((e) => e.kind, 'kind', LlmErrorKind.upload)),
+      );
       expect(adapter.requests.last.method, 'DELETE');
+    });
+
+    test('connection reset while sending the file: an upload failure, not "unreachable"', () async {
+      final adapter = FakeAdapter({
+        '$geminiUploadBase/files': (_) => ResponseBody.fromString(
+          '{}',
+          200,
+          headers: {
+            'x-goog-upload-url': [uploadUrl],
+          },
+        ),
+        uploadUrl: (req) => throw DioException(
+          requestOptions: req,
+          type: DioExceptionType.unknown,
+          error: const SocketException('Connection reset by peer'),
+        ),
+      });
+      final files = GeminiFiles('k', dio: fakeDio(adapter), trace: AiTrace(echo: false));
+      try {
+        await files.upload(path, 'audio/webm');
+        fail('no error');
+      } on LlmError catch (e) {
+        expect(e.kind, LlmErrorKind.upload);
+        expect(e.message, contains('sending the file'));
+        expect(e.message, contains('Connection reset by peer'));
+        expect(files.trace.toString(), contains('upload (sending the file) failed'));
+        expect(files.trace.toString(), isNot(contains('upload_id')));
+      }
+    });
+
+    test('a key error during upload stays an HTTP error (points at Settings)', () async {
+      final adapter = FakeAdapter({
+        '$geminiUploadBase/files': geminiReply({
+          'error': {'message': 'API key not valid'},
+        }, status: 403),
+      });
+      final files = GeminiFiles('k', dio: fakeDio(adapter), trace: AiTrace(echo: false));
+      await expectLater(
+        files.upload(path, 'audio/webm'),
+        throwsA(isA<LlmError>().having((e) => (e.kind, e.statusCode), 'kind', (LlmErrorKind.http, 403))),
+      );
     });
   });
 }
