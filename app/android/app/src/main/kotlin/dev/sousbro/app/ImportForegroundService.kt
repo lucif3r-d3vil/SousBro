@@ -14,98 +14,230 @@ import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.provider.Settings
+import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
 
 /**
- * Keeps the app at foreground priority while an in-app import runs, so Android (and HyperOS
- * in particular) doesn't cut its network when the user switches apps. The import itself runs in
- * Dart; this service only shows the ongoing "Importing recipe…" notification with a Cancel action.
- * Channel: lib/import/background_import.dart.
+ * Runs every import, from the share sheet and from the app, in a dataSync foreground service,
+ * so switching apps or locking the screen doesn't stop it.
+ *
+ * The service owns a headless Flutter engine running the `importWorkerMain` Dart entry point
+ * (lib/import/worker/): one ImportService and a first-in, first-out queue. This side only shows
+ * the notifications, holds a partial wake lock while an import runs (15 min cap each) and relays
+ * progress to the app's engine when it is open (channel "sousbro/background_import").
  */
 class ImportForegroundService : Service() {
+    private var worker: FlutterEngine? = null
+    private var workerChannel: MethodChannel? = null
+    private var workerReady = false
+    private val pending = mutableListOf<Map<String, String>>()
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var lastStartId = 0
+
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
+        // Must be in the foreground within seconds of startForegroundService, whatever the action.
+        val n = ongoing(this, "Importing recipe…", "Starting…")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(ONGOING_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(ONGOING_ID, n)
+        }
         when (intent?.action) {
-            ACTION_CANCEL -> {
-                channel?.invokeMethod("cancel", null)
-                stopNow()
+            ACTION_ENQUEUE -> {
+                val job = mapOf(
+                    "id" to (intent.getStringExtra(EXTRA_ID) ?: return START_NOT_STICKY),
+                    "url" to (intent.getStringExtra(EXTRA_URL) ?: return START_NOT_STICKY),
+                    "source" to (intent.getStringExtra(EXTRA_SOURCE) ?: "share"),
+                )
+                enqueue(job)
             }
-            else -> {
-                val n = progress(this, intent?.getStringExtra(EXTRA_TEXT) ?: "")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(ONGOING_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            ACTION_CANCEL -> {
+                val id = intent.getStringExtra(EXTRA_ID)
+                if (workerReady) {
+                    workerChannel?.invokeMethod("cancel", mapOf("id" to id))
                 } else {
-                    startForeground(ONGOING_ID, n)
+                    pending.removeAll { id == null || it["id"] == id }
+                    relay("cancelled", id, null)
+                    stopIfIdle()
                 }
             }
+            else -> stopIfIdle()
         }
         return START_NOT_STICKY
     }
 
-    private fun stopNow() {
+    private fun enqueue(job: Map<String, String>) {
+        if (workerReady) {
+            workerChannel?.invokeMethod("enqueue", job)
+        } else {
+            pending.add(job)
+            startWorker()
+        }
+    }
+
+    private fun startWorker() {
+        if (worker != null) return
+        val loader = FlutterInjector.instance().flutterLoader()
+        loader.startInitialization(applicationContext)
+        loader.ensureInitializationComplete(applicationContext, null)
+        val engine = FlutterEngine(applicationContext) // registers the app's plugins
+        VideoBridge.register(engine, applicationContext)
+        val ch = MethodChannel(engine.dartExecutor.binaryMessenger, "sousbro/import_worker")
+        ch.setMethodCallHandler { call, result ->
+            val id = call.argument<String>("id")
+            when (call.method) {
+                "ready" -> {
+                    workerReady = true
+                    pending.forEach { ch.invokeMethod("enqueue", it) }
+                    pending.clear()
+                }
+                "begin" -> {
+                    acquireWakeLock()
+                    show(call.argument<String>("title"), call.argument<String>("text"), id)
+                    relay("progress", id, call.argument<String>("text"))
+                }
+                "progress" -> {
+                    show(call.argument<String>("title"), call.argument<String>("text"), id)
+                    relay("progress", id, call.argument<String>("text"))
+                }
+                "end" -> {
+                    releaseWakeLock()
+                    val outcome = call.argument<String>("outcome") ?: "failed"
+                    val source = call.argument<String>("source")
+                    val title = call.argument<String>("title")
+                    // A pasted link with the app open: the app shows the result itself.
+                    val appShowsIt = source == "paste" && MainActivity.isResumed && mainChannel != null
+                    if (id != null && title != null && outcome != "cancelled" && !appShowsIt) {
+                        notifications(this).notify(resultId(id), result(this, id, title, call.argument<String>("text") ?: ""))
+                    }
+                    relay(outcome, id, null)
+                }
+                "idle" -> stopIfIdle()
+            }
+            result.success(null)
+        }
+        workerChannel = ch
+        worker = engine
+        engine.dartExecutor.executeDartEntrypoint(
+            DartExecutor.DartEntrypoint(loader.findAppBundlePath(), "importWorkerMain"),
+        )
+    }
+
+    private fun show(title: String?, text: String?, id: String?) {
+        notifications(this).notify(ONGOING_ID, ongoing(this, title ?: "Importing recipe…", text ?: "", id))
+    }
+
+    /** Stops unless a newer start (another shared link) arrived meanwhile. */
+    private fun stopIfIdle() {
+        if (pending.isNotEmpty()) return
         @Suppress("DEPRECATION")
         stopForeground(true)
-        stopSelf()
+        stopSelfResult(lastStartId)
+    }
+
+    private fun acquireWakeLock() {
+        releaseWakeLock()
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sousbro:import").apply {
+            setReferenceCounted(false)
+            acquire(WAKE_LOCK_MS)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+    }
+
+    override fun onDestroy() {
+        releaseWakeLock()
+        worker?.destroy()
+        worker = null
+        workerChannel = null
+        workerReady = false
+        if (instance === this) instance = null
+        super.onDestroy()
     }
 
     companion object {
         private const val CHANNEL_ID = "imports"
         private const val ONGOING_ID = 41
-        private const val RESULT_ID = 42
+        private const val WAKE_LOCK_MS = 15 * 60 * 1000L
+        private const val ACTION_ENQUEUE = "dev.sousbro.app.ENQUEUE_IMPORT"
         private const val ACTION_CANCEL = "dev.sousbro.app.CANCEL_IMPORT"
-        private const val EXTRA_TEXT = "text"
-        private var channel: MethodChannel? = null
+        private const val EXTRA_ID = "id"
+        private const val EXTRA_URL = "url"
+        private const val EXTRA_SOURCE = "source"
+
+        private var instance: ImportForegroundService? = null
+        private var mainChannel: MethodChannel? = null
+
+        /** Starts an import of [url] (queued behind any running one). Returns false if Android refused. */
+        fun enqueue(ctx: Context, id: String, url: String, source: String): Boolean {
+            ensureChannel(ctx)
+            val i = Intent(ctx, ImportForegroundService::class.java)
+                .setAction(ACTION_ENQUEUE)
+                .putExtra(EXTRA_ID, id)
+                .putExtra(EXTRA_URL, url)
+                .putExtra(EXTRA_SOURCE, source)
+            return try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
+                true
+            } catch (e: Exception) {
+                false
+            }
+        }
+
+        fun canNotify(ctx: Context): Boolean =
+            Build.VERSION.SDK_INT < 33 ||
+                ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+        /** Progress and results go to the app's engine while it is open. */
+        private fun relay(type: String, id: String?, text: String?) {
+            mainChannel?.invokeMethod("event", mapOf("type" to type, "id" to id, "text" to text))
+        }
 
         fun register(engine: FlutterEngine, activity: Activity) {
             val ch = MethodChannel(engine.dartExecutor.binaryMessenger, "sousbro/background_import")
-            channel = ch
+            mainChannel = ch
             val ctx = activity.applicationContext
             ch.setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "start" -> {
-                        ensureChannel(ctx)
-                        notifications(ctx).cancel(RESULT_ID)
-                        val i = Intent(ctx, ImportForegroundService::class.java)
-                            .putExtra(EXTRA_TEXT, call.argument<String>("text") ?: "")
-                        try {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
-                            result.success(true)
-                        } catch (e: Exception) {
-                            // e.g. not allowed right now: the import still runs, only without the service.
-                            result.success(false)
-                        }
-                    }
-                    "update" -> {
-                        notifications(ctx).notify(ONGOING_ID, progress(ctx, call.argument<String>("text") ?: ""))
-                        result.success(null)
-                    }
-                    "finish" -> {
-                        ctx.stopService(Intent(ctx, ImportForegroundService::class.java))
-                        notifications(ctx).cancel(ONGOING_ID)
-                        val title = call.argument<String>("title")
-                        if (title != null) {
-                            notifications(ctx).notify(RESULT_ID, finished(ctx, title, call.argument<String>("text") ?: ""))
+                    "enqueue" -> result.success(
+                        enqueue(ctx, call.argument<String>("id")!!, call.argument<String>("url")!!, call.argument<String>("source") ?: "paste"),
+                    )
+                    "cancel" -> {
+                        if (instance != null) {
+                            ctx.startService(
+                                Intent(ctx, ImportForegroundService::class.java)
+                                    .setAction(ACTION_CANCEL)
+                                    .putExtra(EXTRA_ID, call.argument<String>("id")),
+                            )
                         }
                         result.success(null)
                     }
                     "clearResult" -> {
-                        notifications(ctx).cancel(RESULT_ID)
+                        call.argument<String>("id")?.let { notifications(ctx).cancel(resultId(it)) }
                         result.success(null)
                     }
                     "requestPermission" -> {
-                        if (Build.VERSION.SDK_INT >= 33 &&
-                            activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                        ) {
-                            activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
-                        }
+                        if (!canNotify(ctx)) activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
                         result.success(null)
                     }
                     "openAppSettings" -> {
-                        val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
-                        activity.startActivity(i)
+                        activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
                         result.success(null)
                     }
                     else -> result.notImplemented()
@@ -113,13 +245,20 @@ class ImportForegroundService : Service() {
             }
         }
 
+        fun unregister(engine: FlutterEngine) {
+            MethodChannel(engine.dartExecutor.binaryMessenger, "sousbro/background_import").setMethodCallHandler(null)
+            mainChannel = null
+        }
+
+        private fun resultId(id: String) = 1000 + (id.hashCode() and 0xffff)
+
         private fun notifications(ctx: Context) = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
         private fun ensureChannel(ctx: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             notifications(ctx).createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "Imports", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "Progress of recipe imports"
+                    description = "Progress and results of recipe imports"
                 },
             )
         }
@@ -128,25 +267,26 @@ class ImportForegroundService : Service() {
         private fun builder(ctx: Context): Notification.Builder =
             (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(ctx, CHANNEL_ID) else Notification.Builder(ctx))
                 .setSmallIcon(R.drawable.ic_launcher_monochrome)
-                .setContentIntent(openApp(ctx))
 
-        /** Brings the app (singleTop) to the front: the review screen is already open there. */
-        private fun openApp(ctx: Context): PendingIntent {
-            val i = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            return PendingIntent.getActivity(ctx, 0, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        }
-
-        private fun progress(ctx: Context, text: String): Notification {
+        private fun ongoing(ctx: Context, title: String, text: String, id: String? = null): Notification {
+            ensureChannel(ctx)
             val cancel = PendingIntent.getService(
                 ctx,
                 1,
-                Intent(ctx, ImportForegroundService::class.java).setAction(ACTION_CANCEL),
+                Intent(ctx, ImportForegroundService::class.java).setAction(ACTION_CANCEL).putExtra(EXTRA_ID, id),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val open = PendingIntent.getActivity(
+                ctx,
+                0,
+                Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             @Suppress("DEPRECATION")
             return builder(ctx)
-                .setContentTitle("Importing recipe…")
+                .setContentTitle(title)
                 .setContentText(text)
+                .setContentIntent(open)
                 .setProgress(0, 0, true)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -154,7 +294,16 @@ class ImportForegroundService : Service() {
                 .build()
         }
 
-        private fun finished(ctx: Context, title: String, text: String): Notification =
-            builder(ctx).setContentTitle(title).setContentText(text).setAutoCancel(true).build()
+        /** "Recipe saved, tap to review" / "Recipe ready to review" / "Import failed": opens /import/<id>. */
+        private fun result(ctx: Context, id: String, title: String, text: String): Notification {
+            val open = PendingIntent.getActivity(
+                ctx,
+                resultId(id),
+                Intent(Intent.ACTION_VIEW, Uri.parse("sousbro://open/import/$id"), ctx, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            return builder(ctx).setContentTitle(title).setContentText(text).setContentIntent(open).setAutoCancel(true).build()
+        }
     }
 }

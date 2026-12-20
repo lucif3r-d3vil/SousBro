@@ -3,16 +3,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
-import 'data/recipe.dart';
 import 'theme/brand.dart';
 import 'ui/editor/edit_recipe_route.dart';
-import 'ui/editor/recipe_editor_screen.dart';
+import 'ui/import_result_screen.dart';
 import 'ui/recipe_detail_screen.dart';
 import 'ui/recipes_list_screen.dart';
 import 'ui/settings_screen.dart';
 
-/// `sousbro://open/recipe/<id>` arrives here as `/recipe/<id>` (see AndroidManifest), and the
-/// share sheet's Review button as `/recipe/<id>/edit`.
+/// `sousbro://open/<path>` links arrive here as `/<path>` (see AndroidManifest). Import
+/// notifications open `/import/<id>`.
 final router = GoRouter(
   routes: [
     GoRoute(
@@ -29,15 +28,10 @@ final router = GoRouter(
             ),
           ],
         ),
-        // A fresh in-app import, not saved yet: review it, then Save or Discard.
+        // A finished background import (shared or pasted): review editor or error.
         GoRoute(
-          path: 'review',
-          redirect: (_, state) => state.extra is Recipe ? null : '/',
-          builder: (_, state) => RecipeEditorScreen(
-            recipe: state.extra! as Recipe,
-            isNew: true,
-            onSaved: (context, saved) => context.pushReplacement('/recipe/${saved.id}'),
-          ),
+          path: 'import/:id',
+          builder: (_, state) => ImportResultScreen(importId: state.pathParameters['id']!),
         ),
         GoRoute(path: 'settings', builder: (_, _) => const SettingsScreen()),
       ],

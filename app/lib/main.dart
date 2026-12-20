@@ -12,8 +12,9 @@ import 'app.dart';
 import 'data/db/database.dart';
 import 'data/image_store.dart';
 import 'import/background_import.dart';
+import 'import/import_inbox.dart';
+import 'import/worker/import_worker.dart';
 import 'providers.dart';
-import 'share/share_app.dart';
 
 Future<List<Override>> _overrides(AppDatabase db, ImageStore images) async => [
   sharedPrefsProvider.overrideWithValue(await SharedPreferences.getInstance()),
@@ -34,22 +35,26 @@ Future<void> main() async {
   _usePhotoPicker();
   final db = AppDatabase();
   final images = await ImageStore.open();
+  final inbox = await ImportInbox.open();
   // Deleted recipes stay restorable for 30 days, then go for good (with their photos).
   unawaited(purgeTombstones(db, images).catchError((Object _) => 0));
-  // In-app imports run under a foreground service; its "ready" notification goes once the app is open.
+  unawaited(inbox.purge().catchError((Object _) => 0)); // unopened import results: 7 days
+  // Imports run in the worker engine, which writes the DB too: refresh the lists when one ends.
   final background = BackgroundImport();
-  AppLifecycleListener(onResume: background.clearResult);
+  background.events.where((e) => e.isFinal).listen((_) => db.markTablesUpdated({db.recipes}));
+  AppLifecycleListener(onResume: () => db.markTablesUpdated({db.recipes}));
   runApp(
     ProviderScope(
-      overrides: [...await _overrides(db, images), backgroundImportProvider.overrideWithValue(background)],
+      overrides: [
+        ...await _overrides(db, images),
+        backgroundImportProvider.overrideWithValue(background),
+        importInboxProvider.overrideWithValue(inbox),
+      ],
       child: const SousBroApp(),
     ),
   );
 }
 
-/// Entry point for ShareImportActivity: a bottom sheet over the app that shared the link.
+/// Entry point of the headless import engine started by ImportForegroundService.kt.
 @pragma('vm:entry-point')
-Future<void> shareMain() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  runApp(ProviderScope(overrides: await _overrides(AppDatabase(), await ImageStore.open()), child: const ShareApp()));
-}
+Future<void> importWorkerMain() => runImportWorker();

@@ -8,6 +8,7 @@ import 'data/db/database.dart';
 import 'data/image_store.dart';
 import 'data/recipe.dart';
 import 'import/background_import.dart';
+import 'import/import_inbox.dart';
 import 'import/import_service.dart';
 import 'import/video/video_bridge.dart';
 import 'import/video/video_engine.dart';
@@ -15,7 +16,7 @@ import 'import/video/video_importer.dart';
 import 'import/web.dart';
 import 'settings/ai_settings.dart';
 
-/// Overridden in main() / shareMain() with the opened instances.
+/// Overridden in main() and in the import worker with the opened instances.
 final sharedPrefsProvider = Provider<SharedPreferences>((ref) => throw UnimplementedError());
 final databaseProvider = Provider<AppDatabase>((ref) => throw UnimplementedError());
 final imageStoreProvider = Provider<ImageStore>((ref) => throw UnimplementedError());
@@ -28,8 +29,11 @@ final settingsDioProvider = Provider<Dio>(
   (ref) => Dio(BaseOptions(connectTimeout: const Duration(seconds: 10), receiveTimeout: const Duration(seconds: 20))),
 );
 
-/// The app's foreground-service hook for in-app imports (null in the share sheet and in tests).
-final backgroundImportProvider = Provider<BackgroundImport?>((ref) => null);
+/// The import service client (queue, cancel, progress events). Every import runs there.
+final backgroundImportProvider = Provider<BackgroundImport>((ref) => BackgroundImport());
+
+/// Results of background imports (overridden in main()).
+final importInboxProvider = Provider<ImportInbox>((ref) => throw UnimplementedError());
 
 final webImporterProvider = Provider<WebImporter>((ref) => WebImporter());
 

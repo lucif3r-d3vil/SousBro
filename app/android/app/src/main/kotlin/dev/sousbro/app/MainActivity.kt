@@ -9,4 +9,25 @@ class MainActivity : FlutterActivity() {
         VideoBridge.register(flutterEngine, this)
         ImportForegroundService.register(flutterEngine, this)
     }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        ImportForegroundService.unregister(flutterEngine)
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isResumed = true
+    }
+
+    override fun onPause() {
+        isResumed = false
+        super.onPause()
+    }
+
+    companion object {
+        /** The app is on screen: a pasted link's result is shown in the app, not as a notification. */
+        @Volatile
+        var isResumed = false
+    }
 }
