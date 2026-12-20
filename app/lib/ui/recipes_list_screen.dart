@@ -12,6 +12,46 @@ import '../theme/brand.dart';
 import 'format.dart';
 import 'recipe_image.dart';
 
+/// The SousBro icon's size in the home screen header; the wordmark scales with it.
+const homeLockupIcon = 40.0;
+
+/// The official horizontal lockup in the home header, its icon [homeLockupIcon] tall in every
+/// theme (~170dp wide: fits beside the actions on a 320dp screen).
+///
+/// The on-dark lockup is the same artwork on a Charcoal plate with a 24-unit margin (icon 72 of
+/// 120 units). It is shown cropped to a thin rim of that plate: the asset itself is unchanged.
+class HomeLockup extends StatelessWidget {
+  const HomeLockup({super.key, required this.dark});
+  final bool dark;
+
+  // Units of the lockup SVGs (branding/svg/lockup-horizontal*.svg).
+  static const _icon = 72.0, _width = 297.196, _plate = 24.0, _rim = 6.0;
+
+  @override
+  Widget build(BuildContext context) {
+    const scale = homeLockupIcon / _icon;
+    if (!dark) {
+      return SvgPicture.asset(Brand.lockupAsset, height: homeLockupIcon, semanticsLabel: 'SousBro');
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: SizedBox(
+        width: (_width + 2 * _rim) * scale,
+        height: (_icon + 2 * _rim) * scale,
+        child: OverflowBox(
+          maxWidth: (_width + 2 * _plate) * scale,
+          maxHeight: (_icon + 2 * _plate) * scale,
+          child: SvgPicture.asset(
+            Brand.lockupOnDarkAsset,
+            height: (_icon + 2 * _plate) * scale,
+            semanticsLabel: 'SousBro',
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class RecipesListScreen extends ConsumerStatefulWidget {
   const RecipesListScreen({super.key});
 
@@ -28,11 +68,7 @@ class _RecipesListScreenState extends ConsumerState<RecipesListScreen> {
     final recipes = ref.watch(recipesProvider(_query));
     return Scaffold(
       appBar: AppBar(
-        title: SvgPicture.asset(
-          isDark ? Brand.lockupOnDarkAsset : Brand.lockupAsset,
-          height: 32,
-          semanticsLabel: 'SousBro',
-        ),
+        title: HomeLockup(dark: isDark),
         actions: [
           const ImportsButton(),
           IconButton(
