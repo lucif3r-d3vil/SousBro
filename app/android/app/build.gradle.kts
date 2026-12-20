@@ -24,7 +24,7 @@ if (releaseKey == null) {
 
 android {
     namespace = "dev.sousbro.app"
-    // receive_sharing_intent compiles against API 37; the app must too (platform "android-37.0").
+    // Compile against API 37 (platform "android-37.0"), as some plugins do.
     compileSdk = 37
     compileSdkMinor = 0
     ndkVersion = flutter.ndkVersion

@@ -163,10 +163,14 @@ LlmError llmNetworkError(DioException e, {String what = 'LLM request'}) {
 
 /// Minimal client for any OpenAI-compatible chat completions API.
 class LlmClient implements ChatJsonClient {
-  LlmClient(this.config, {Dio? dio, this.timeout = const Duration(seconds: 60)})
-    : _dio = dio ?? Dio(BaseOptions(connectTimeout: const Duration(seconds: 15)));
+  LlmClient(this.config, {Dio? dio, this.timeout = const Duration(seconds: 60), AiTrace? trace})
+    : trace = trace ?? AiTrace(secrets: [config.apiKey]),
+      _dio = dio ?? Dio(BaseOptions(connectTimeout: const Duration(seconds: 15)));
 
   final AiConfig config;
+
+  /// Every call: the request line before it is sent, then its result or failure.
+  final AiTrace trace;
   final Duration timeout;
   final Dio _dio;
   bool _jsonMode = true; // turned off for good if the provider rejects response_format
@@ -198,10 +202,18 @@ class LlmClient implements ChatJsonClient {
   }
 
   Future<Response<String>> _post(Map<String, Object?> payload, CancelToken? cancelToken) async {
+    final url = '${config.baseUrl}/chat/completions';
+    final data = jsonEncode(payload);
+    trace.add(
+      'chat POST $url model=${config.model} payload=${formatBytes(data.length)}'
+      '${payload.containsKey('response_format') ? ' json-mode' : ''} timeout=${timeout.inSeconds}s',
+    );
+    final clock = Stopwatch()..start();
+    final Response<String> resp;
     try {
-      return await _dio.post<String>(
-        '${config.baseUrl}/chat/completions',
-        data: jsonEncode(payload),
+      resp = await _dio.post<String>(
+        url,
+        data: data,
         cancelToken: cancelToken,
         options: Options(
           headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ${config.apiKey}'},
@@ -213,7 +225,17 @@ class LlmClient implements ChatJsonClient {
       );
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel) rethrow;
+      trace.add('chat failed after ${formatElapsed(clock.elapsed)}: ${dioCause(e)}');
       throw llmNetworkError(e);
+    } on Object catch (e) {
+      trace.add('chat failed after ${formatElapsed(clock.elapsed)}: ${e.runtimeType}: $e');
+      throw llmUnexpectedError(e);
     }
+    final status = resp.statusCode ?? 0;
+    trace.add(
+      'chat -> HTTP $status in ${formatElapsed(clock.elapsed)}'
+      '${status == 200 ? '' : ': ${providerMessage(status, resp.data ?? '')}'}',
+    );
+    return resp;
   }
 }

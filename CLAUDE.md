@@ -28,10 +28,12 @@ sousbro/
 │   │   │   ├── main_text.dart        # readable-text extraction for the LLM
 │   │   │   ├── ingredients.dart      # deterministic ingredient parser
 │   │   │   ├── share_url.dart        # clean share links, detect video links
+│   │   │   ├── import_inbox.dart     # results of background imports (JSON files), read by the app
+│   │   │   ├── background_import.dart # the app's client of the import service (queue, cancel, events)
+│   │   │   ├── worker/               # headless import engine: entry point + one-at-a-time queue
 │   │   │   ├── video/                # VideoBridge (yt-dlp channel), video importer, engine updates
-│   │   │   └── llm/                  # OpenAI-compatible client, Gemini native client, prompts, extraction
+│   │   │   └── llm/                  # OpenAI-compatible client, Gemini native client, prompts, extraction, trace
 │   │   ├── settings/         # AI provider settings + secure key store
-│   │   ├── share/            # share-sheet entry point
 │   │   ├── theme/            # brand tokens
 │   │   └── ui/               # screens
 │   └── test/
@@ -49,7 +51,7 @@ sousbro/
 - HTTP: dio (pages and AI provider)
 - HTML parsing: `html`
 - Secrets: `flutter_secure_storage` (API keys). Non-secret settings (provider, model): `shared_preferences`.
-- Share intent: receive_sharing_intent (URLs, text, images)
+- Share intent: a plain Kotlin activity (`ShareImportActivity.kt`), no plugin
 - Screen wake for cook mode: wakelock_plus
 - Home-screen widget: home_widget
 - Video: youtubedl-android (`io.github.junkfood02.youtubedl-android:library`, pinned in `android/app/build.gradle.kts`) behind a Kotlin platform channel (`VideoBridge.kt`); Gemini's native API reads the audio or a public YouTube URL
@@ -94,7 +96,16 @@ Recipe {
 
 ## Import pipeline (on device)
 
-`ImportService.start(url)` returns an `ImportRun` with a stream of `ImportState`s (starting, in progress with a stage, succeeded, failed, cancelled). The share sheet and the paste flow both render that stream. Cancel really stops the work.
+Every import, shared or pasted, runs in one place: `ImportForegroundService.kt`, a `dataSync` foreground service that owns a headless Flutter engine (`importWorkerMain`, `lib/import/worker/`).
+
+- **Worker and queue.** The worker holds the one `ImportService` and an `ImportQueue` that runs imports one at a time, first in, first out. The service shows "Importing recipe…" with the stage and Cancel, and holds a partial wake lock per import (15 min cap, always released), so switching apps or locking the screen doesn't stop it.
+- **Share flow.** `ShareImportActivity` has no window (`Theme.NoDisplay`): it finds the link, queues it, shows a Toast and finishes at once. Shared recipes are saved right away; the notification "Recipe saved, tap to review" opens the editor. Failures: "Import failed", which opens the error with Details.
+- **Paste flow.** The app queues the link through `BackgroundImport` and follows its progress events. Pasted recipes are not saved until the user presses Save in review.
+- **Inbox.** Results go to the import inbox (`import_inbox.dart`, JSON files in app storage, removed when opened, purged after 7 days). `/import/<id>` (from the notification or the paste flow) shows the review editor or the error.
+- **Settings.** Each engine caches shared_preferences, so anything that decides an import re-reads from disk (`AiSettingsStore.loadFresh`). Settings saved in the app apply to the very next import.
+- **Details.** Every failure's Details start with a header (entry point, provider and model, video reading, URL, caption length with its first and last 80 characters, route) and always end with "AI calls:", listing each call or "no AI calls made" (`ImportLog` in `llm/trace.dart`).
+
+`ImportService.start(url, source:)` returns an `ImportRun` with a stream of `ImportState`s (starting, in progress with a stage, succeeded, failed, cancelled). Cancel really stops the work.
 
 An import ends in one of four results:
 
@@ -109,9 +120,9 @@ Rules:
 2. Try the cheapest path first: schema.org data (JSON-LD, then microdata) before the LLM, and caption before transcription.
 3. The LLM must return strict JSON matching the draft shape. Validate it, retry once with the validation error, then fail cleanly. Page text goes between injection-safe delimiters, and ingredient lines must be found in the page text (grounding check). The LLM only copies ingredient lines: quantities and units always come from `ingredients.dart`.
 4. Prompts live in `lib/import/llm/prompts.dart`. Change them deliberately and bump `promptVersion`.
-5. Every import ends on an editable review screen in the app. Never auto-save without letting the user fix it. The share sheet is the one exception: it saves right away and offers "Review", which opens the same editor.
+5. Every import ends on an editable review screen in the app. Never auto-save without letting the user fix it. The share sheet is the one exception: it saves right away, and its notification opens the same editor ("check this import" stays until the user reviews).
 6. Video import uses youtubedl-android. It breaks often, so its version is pinned in one place (`youtubedlAndroidVersion`), yt-dlp self-updates weekly (Settings toggle; `--dart-define=SOUSBRO_FDROID=true` defaults it off), and every path falls back to the caption. Order: caption with ingredients → caption only; YouTube on Gemini → the URL; clips up to 5 min → the highest-resolution video-only stream ≤480p (else the smallest above) plus the smallest audio-only stream (two parts, no merging), or the muxed file chosen the same way, so Gemini reads on-screen text and speech (MEDIUM resolution up to 3 min, else LOW, 1 fps); longer videos or failed clips → audio only. Media goes to Gemini's native API (inline up to 10 MB total, Files API above, deleted right after). Every AI call is traced for Details with URLs cut to host + path and never the key or media bytes. Other providers get the caption only.
-7. In-app imports run under a `dataSync` foreground service (`ImportForegroundService.kt`, `lib/import/background_import.dart`) with an "Importing recipe…" notification and Cancel, so switching apps doesn't cut the network. A dropped connection (abort/reset) during a Gemini upload or generate is retried once; nothing else is.
+7. A dropped connection (abort/reset) during a Gemini upload or generate is retried once; nothing else is.
 8. Instagram needs the user's own login (a WebView sign-in, later). Never hardcode credentials or commit cookies.
 
 ## Deleting recipes

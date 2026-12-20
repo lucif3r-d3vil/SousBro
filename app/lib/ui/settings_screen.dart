@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../import/background_import.dart';
 import '../providers.dart';
 import '../import/video/video_bridge.dart';
 import '../settings/ai_settings.dart';
@@ -33,10 +32,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   void initState() {
     super.initState();
     _apply(ref.read(aiSettingsStoreProvider).load());
+    _refresh();
+  }
+
+  /// Settings may have been written by another engine (the import worker): show what's on disk.
+  Future<void> _refresh() async {
+    final s = await ref.read(aiSettingsStoreProvider).loadFresh();
+    if (mounted) setState(() => _apply(s));
   }
 
   /// Switches the form to another provider: its stored model/base URL and its own key.
-  void _switchTo(AiProvider provider) => setState(() => _apply(ref.read(aiSettingsStoreProvider).load(provider)));
+  Future<void> _switchTo(AiProvider provider) async {
+    final s = await ref.read(aiSettingsStoreProvider).loadFresh(provider);
+    if (mounted) setState(() => _apply(s));
+  }
 
   void _apply(AiSettings s) {
     _provider = s.provider;
@@ -239,7 +248,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const SizedBox(height: 8),
           OutlinedButton.icon(
-            onPressed: () => (ref.read(backgroundImportProvider) ?? BackgroundImport()).openAppSettings(),
+            onPressed: () => ref.read(backgroundImportProvider).openAppSettings(),
             icon: const Icon(Icons.battery_saver_outlined, size: 18),
             label: const Text('Open app settings'),
           ),

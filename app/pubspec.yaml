@@ -21,7 +21,6 @@ dependencies:
   image_picker_android: ^0.8.13+25
   image_picker_platform_interface: ^2.11.2
   path_provider: ^2.1.7
-  receive_sharing_intent: ^1.9.0
   shared_preferences: ^2.5.6
   url_launcher: ^6.3.3
   uuid: ^4.7.0

@@ -81,6 +81,21 @@ void main() {
       expect(cfg.toString(), isNot(contains('g-key')));
     });
 
+    test('reads settings from disk every time: a change saved by another engine applies to the next import', () async {
+      final keys = MemoryKeyStore()
+        ..keys[AiProvider.openRouter] = 'or-key'
+        ..keys[AiProvider.gemini] = 'g-key';
+      final store = await _store({'ai_provider': 'openRouter', 'ai_model_openRouter': 'some/model'});
+      expect((await loadAiConfig(store, keys))!.isGemini, isFalse);
+
+      // The app switches to Gemini; this engine's cached copy still says OpenRouter...
+      SharedPreferences.setMockInitialValues({'ai_provider': 'gemini'});
+      expect(store.load().provider, AiProvider.openRouter);
+      // ...but the next import reads from disk.
+      final cfg = (await loadAiConfig(store, keys))!;
+      expect((cfg.isGemini, cfg.apiKey), (true, 'g-key'));
+    });
+
     test('null when the model is missing', () async {
       final keys = MemoryKeyStore()..keys[AiProvider.openRouter] = 'k';
       expect(await loadAiConfig(await _store({'ai_provider': 'openRouter'}), keys), isNull);

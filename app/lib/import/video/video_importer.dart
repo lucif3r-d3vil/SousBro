@@ -178,13 +178,13 @@ class VideoImporter {
     required this.bridge,
     this.engine,
     Dio? dio,
-    ChatJsonClient Function(AiConfig ai)? textClient,
+    ChatJsonClient Function(AiConfig ai, AiTrace trace)? textClient,
     MediaClientFactory? mediaClient,
     GeminiFiles Function(AiConfig ai, AiTrace trace)? files,
   }) : _dio =
            dio ??
            Dio(BaseOptions(connectTimeout: const Duration(seconds: 10), receiveTimeout: const Duration(seconds: 15))),
-       _textClient = textClient ?? LlmClient.new,
+       _textClient = textClient ?? ((ai, trace) => LlmClient(ai, trace: trace)),
        _mediaClient =
            mediaClient ??
            ((ai, media, resolution, trace) =>
@@ -194,7 +194,7 @@ class VideoImporter {
   final VideoBridge bridge;
   final VideoEngine? engine;
   final Dio _dio; // oEmbed only
-  final ChatJsonClient Function(AiConfig) _textClient;
+  final ChatJsonClient Function(AiConfig, AiTrace) _textClient;
   final MediaClientFactory _mediaClient;
   final GeminiFiles Function(AiConfig, AiTrace) _files;
 
@@ -205,15 +205,17 @@ class VideoImporter {
     required AiConfig? ai,
     CancelToken? cancelToken,
     void Function(String stage)? onStage,
+    ImportLog? log,
   }) async {
     final stage = onStage ?? (_) {};
+    final importLog = log ?? ImportLog(secrets: [?ai?.apiKey]);
     if (ai == null) {
       return ResultNeedsAiKey(url, '${platform.label} video: reading a video needs an AI key', video: true);
     }
     final pid = const Uuid().v4();
     cancelToken?.whenCancel.then((_) => bridge.cancel(pid).catchError((_) {}));
     try {
-      return await _import(url, platform, ai, pid, cancelToken, stage);
+      return await _import(url, platform, ai, pid, cancelToken, stage, importLog);
     } finally {
       try {
         await bridge.cleanup(pid);
@@ -230,6 +232,7 @@ class VideoImporter {
     String pid,
     CancelToken? cancelToken,
     void Function(String) stage,
+    ImportLog log,
   ) async {
     if (!await bridge.isReady()) stage('preparing the video engine (first time only)');
     await bridge.ensureReady();
@@ -256,15 +259,20 @@ class VideoImporter {
       }
     }
 
-    final run = _Run(this, url, platform, ai, pid, meta, cancelToken, stage);
+    final run = _Run(this, url, platform, ai, pid, meta, cancelToken, stage, log.trace);
+    log.note('Video: ${platform.label}, ${meta.durationSec == null ? 'length unknown' : '${meta.durationSec!.round()} s'}'
+        '${metadataFailed ? ', yt-dlp metadata failed (oEmbed used)' : ''}');
+    log.note('Caption: ${describeCaption(meta.caption)}');
 
     if (captionHasIngredients(meta.caption)) {
+      log.note('Route: caption (it lists ingredients)');
       stage('reading the recipe from the caption');
-      return run.extract(_textClient(ai), _Attached.none);
+      return run.extract(_textClient(ai, log.trace), _Attached.none);
     }
 
     final duration = meta.durationSec;
     if (duration != null && duration > maxVideoMinutes * 60) {
+      log.note('Route: none (over $maxVideoMinutes min, and the caption has no ingredient list)');
       return ResultFailed(
         FailReason.videoTooLong,
         'video is ${(duration / 60).round()} min, over the $maxVideoMinutes min limit, '
@@ -273,17 +281,19 @@ class VideoImporter {
     }
 
     if (!ai.isGemini) {
+      log.note('Route: caption only (provider ${ai.provider.label} cannot read video)');
       if (meta.caption.isEmpty) {
         return const ResultFailed(FailReason.videoNeedsGemini, 'no caption, and this provider cannot read video');
       }
       stage('reading the recipe from the caption');
-      final r = await run.extract(_textClient(ai), _Attached.none);
+      final r = await run.extract(_textClient(ai, log.trace), _Attached.none);
       return r is ResultFailed && r.reason == FailReason.noRecipe
           ? ResultFailed(FailReason.videoNeedsGemini, 'caption only (provider cannot read video): ${r.detail}')
           : r;
     }
 
     if (youtube != null) {
+      log.note('Route: Gemini watches the YouTube URL');
       stage('Gemini is watching the video');
       final r = await run.extract(
         _mediaClient(ai, [YoutubeMedia(youtube)], MediaResolution.low, run.trace),
@@ -293,7 +303,11 @@ class VideoImporter {
       // e.g. unlisted video, or the preview feature refused it: download the video instead.
     }
 
-    if (duration != null && duration > maxClipMinutes * 60) return run.audio();
+    if (duration != null && duration > maxClipMinutes * 60) {
+      log.note('Route: audio (over $maxClipMinutes min)');
+      return run.audio();
+    }
+    log.note('Route: video clip (≤${clipResolution}p, on-screen text and speech)');
     return run.clip();
   }
 
@@ -374,8 +388,7 @@ typedef _Download = ({String path, String mime, int bytes});
 
 /// The media steps of one import, sharing its trace.
 class _Run {
-  _Run(this.importer, this.url, this.platform, this.ai, this.pid, this.meta, this.cancelToken, this.stage)
-    : trace = AiTrace(secrets: [ai.apiKey]);
+  _Run(this.importer, this.url, this.platform, this.ai, this.pid, this.meta, this.cancelToken, this.stage, this.trace);
 
   final VideoImporter importer;
   final String url;
@@ -415,17 +428,17 @@ class _Run {
     };
   }
 
-  /// Details for an AI failure: the HTTP status and the provider's message first, then the trace.
+  /// Details for an AI failure: the HTTP status and the provider's message. The import's
+  /// header and "AI calls:" trace are added around it by ImportService ([ImportLog.compose]).
   String _details(String reason, int? status) {
     final head = status != null ? 'HTTP $status' : 'No HTTP status: the provider gave no answer';
-    final calls = trace.isEmpty ? '(none: the import failed before any call to Gemini)' : '$trace';
-    return [head, scrubUrls(reason), 'AI calls:\n$calls'].join('\n');
+    return [head, scrubUrls(reason)].join('\n');
   }
 
   Future<ImportResult> captionOnly(String why) async {
     if (meta.caption.isEmpty) return ResultFailed(FailReason.videoUnavailable, why);
     stage('reading the recipe from the caption');
-    return extract(importer._textClient(ai), _Attached.none);
+    return extract(importer._textClient(ai, trace), _Attached.none);
   }
 
   /// Downloads one file. Returns a [_Download], or the [ImportResult] that ends the import

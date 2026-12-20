@@ -16,7 +16,7 @@ subprojects {
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
 // Android API 37 ships as platform "android-37.0" (minor API levels). Plugins that declare
-// `compileSdk 37` (receive_sharing_intent 1.9) look for "android-37", which doesn't exist, so the
+// `compileSdk 37` look for "android-37", which doesn't exist, so the
 // build fails. Pin them to 37.0. Must be registered before evaluationDependsOn below.
 subprojects {
     if (name != "app") {

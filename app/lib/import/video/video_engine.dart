@@ -20,6 +20,9 @@ class VideoEngineSettings {
   static const _autoKey = 'video_auto_update';
   static const _lastCheckKey = 'video_last_update_check';
 
+  /// Re-reads shared_preferences (each Flutter engine caches its own copy).
+  Future<void> reload() => _prefs.reload();
+
   bool get autoUpdate => _prefs.getBool(_autoKey) ?? !fdroidBuild;
   Future<void> setAutoUpdate(bool on) => _prefs.setBool(_autoKey, on);
 
@@ -46,6 +49,7 @@ class VideoEngine {
   /// The weekly check. Never fails the import: an offline or failed check is skipped and
   /// tried again next week. Call after [VideoBridge.ensureReady].
   Future<void> maybeAutoUpdate(void Function(String stage) onStage) async {
+    await settings.reload(); // the toggle may have changed in another engine (the app)
     if (!autoUpdateDue) return;
     onStage('checking for video engine updates');
     try {

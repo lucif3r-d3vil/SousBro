@@ -110,6 +110,34 @@ class Recipe {
 
   static const _keep = Object();
 
+  /// The Recipe JSON (schema.org-style keys). App-only fields (extraction method, edited_at,
+  /// image_path) are left out, as in exports.
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'title': title,
+    'description': description,
+    'servings': servings,
+    'prep_min': prepMin,
+    'cook_min': cookMin,
+    'total_min': totalMin,
+    'ingredient_groups': [for (final g in ingredientGroups) g.toJson()],
+    'steps': [for (final s in steps) s.toJson()],
+    'tags': tags,
+    'cuisine': cuisine,
+    'meal_type': mealType,
+    'diet': diet,
+    'nutrition': nutrition?.toJson(),
+    'image_url': imageUrl,
+    'source_url': sourceUrl,
+    'source_author': sourceAuthor,
+    'source_platform': sourcePlatform,
+    'language': language,
+    'notes': notes,
+    'created_at': createdAt.toUtc().toIso8601String(),
+    'updated_at': updatedAt.toUtc().toIso8601String(),
+    'deleted_at': deletedAt?.toUtc().toIso8601String(),
+  };
+
   factory Recipe.fromJson(Map<String, dynamic> j, {String? extractionMethod}) {
     final now = DateTime.now().toUtc();
     return Recipe(
@@ -151,6 +179,8 @@ class IngredientGroup {
   final String? name;
   final List<Ingredient> items;
 
+  Map<String, Object?> toJson() => {'name': name, 'items': [for (final i in items) i.toJson()]};
+
   factory IngredientGroup.fromJson(Map<String, dynamic> j) => IngredientGroup(
     name: j['name'] as String?,
     items: [for (final i in j['items'] as List) Ingredient.fromJson(i as Map<String, dynamic>)],
@@ -165,6 +195,15 @@ class Ingredient {
   final String? unit;
   final String item;
   final String? note;
+
+  Map<String, Object?> toJson() => {
+    'raw': raw,
+    'quantity': quantity,
+    'quantity_max': quantityMax,
+    'unit': unit,
+    'item': item,
+    'note': note,
+  };
 
   factory Ingredient.fromJson(Map<String, dynamic> j) => Ingredient(
     raw: j['raw'] as String,
@@ -181,6 +220,8 @@ class RecipeStep {
   final String text;
   final int? timerSec;
 
+  Map<String, Object?> toJson() => {'text': text, 'timer_sec': timerSec};
+
   factory RecipeStep.fromJson(Map<String, dynamic> j) =>
       RecipeStep(text: j['text'] as String, timerSec: j['timer_sec'] as int?);
 }
@@ -191,6 +232,8 @@ class Nutrition {
   final double? proteinG;
   final double? carbsG;
   final double? fatG;
+
+  Map<String, Object?> toJson() => {'kcal': kcal, 'protein_g': proteinG, 'carbs_g': carbsG, 'fat_g': fatG};
 
   factory Nutrition.fromJson(Map<String, dynamic> j) => Nutrition(
     kcal: (j['kcal'] as num?)?.toDouble(),

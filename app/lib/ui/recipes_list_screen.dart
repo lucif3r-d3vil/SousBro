@@ -201,13 +201,9 @@ Future<void> showPasteLinkSheet(BuildContext context) async {
       padding: EdgeInsets.fromLTRB(24, 0, 24, 24 + MediaQuery.viewInsetsOf(sheetContext).bottom),
       child: _PasteLinkFlow(
         initialUrl: initial,
-        onReview: (recipe) {
+        onResult: (id) {
           Navigator.of(sheetContext).pop();
-          context.push('/review', extra: recipe);
-        },
-        onOpenSettings: () {
-          Navigator.of(sheetContext).pop();
-          context.push('/settings');
+          context.push('/import/$id');
         },
         onClose: () => Navigator.of(sheetContext).pop(),
       ),
@@ -218,15 +214,13 @@ Future<void> showPasteLinkSheet(BuildContext context) async {
 class _PasteLinkFlow extends StatefulWidget {
   const _PasteLinkFlow({
     required this.initialUrl,
-    required this.onReview,
-    required this.onOpenSettings,
+    required this.onResult,
     required this.onClose,
   });
   final String initialUrl;
 
-  /// The imported recipe, not saved yet: the review screen saves it.
-  final void Function(Recipe recipe) onReview;
-  final VoidCallback onOpenSettings;
+  /// The import ended: its inbox id, for the result screen (review editor or error).
+  final void Function(String importId) onResult;
   final VoidCallback onClose;
 
   @override
@@ -255,18 +249,7 @@ class _PasteLinkFlowState extends State<_PasteLinkFlow> {
   @override
   Widget build(BuildContext context) {
     if (_url case final url?) {
-      return ImportPanel(
-        url: url,
-        onClose: widget.onClose,
-        onOpenSettings: widget.onOpenSettings,
-        saveOnSuccess: false,
-        keepAliveInBackground: true,
-        successBuilder: (context, imported) {
-          // Hand over to the review screen once the frame is done.
-          WidgetsBinding.instance.addPostFrameCallback((_) => widget.onReview(imported));
-          return const SizedBox(height: 120, child: Center(child: Icon(Icons.check_circle_outline, size: 48)));
-        },
-      );
+      return ImportPanel(url: url, onClose: widget.onClose, onResult: widget.onResult);
     }
     return Column(
       mainAxisSize: MainAxisSize.min,

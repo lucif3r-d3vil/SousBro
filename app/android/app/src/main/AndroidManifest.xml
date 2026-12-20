@@ -1,9 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- In-app imports run under a dataSync foreground service so switching apps doesn't cut them off. -->
+    <!-- All imports run in a dataSync foreground service, so switching apps doesn't cut them off. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Partial wake lock while an import runs (15 min cap each), so a locked screen doesn't stop it. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <application
         android:label="SousBro"
         android:name="${applicationName}"
@@ -40,20 +42,15 @@
             android:name=".ImportForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
-        <!-- Share-to-import: a bottom sheet over the app that shared the link, with a dimmed scrim.
-             Not resizeable, so HyperOS doesn't turn it into a floating (freeform) window. -->
+        <!-- Share-to-import: no window (Theme.NoDisplay). It hands the link to ImportForegroundService,
+             shows a Toast and finishes at once; progress and the result are notifications. -->
         <activity
             android:name=".ShareImportActivity"
             android:exported="true"
             android:excludeFromRecents="true"
-            android:resizeableActivity="false"
-            android:supportsPictureInPicture="false"
+            android:noHistory="true"
             android:taskAffinity="dev.sousbro.app.share"
-            android:launchMode="singleTask"
-            android:theme="@style/ShareSheetTheme"
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
-            android:hardwareAccelerated="true"
-            android:windowSoftInputMode="adjustResize">
+            android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.intent.action.SEND"/>
                 <category android:name="android.intent.category.DEFAULT"/>

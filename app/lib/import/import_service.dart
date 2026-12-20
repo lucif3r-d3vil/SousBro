@@ -6,6 +6,7 @@ import '../data/recipe.dart';
 import '../settings/ai_settings.dart';
 import 'import_result.dart';
 import 'llm/client.dart';
+import 'llm/trace.dart';
 import 'share_url.dart';
 import 'video/video_importer.dart';
 import 'web.dart';
@@ -139,15 +140,18 @@ String _failedMessage(FailReason r, int? status) => switch (r) {
       'may need an update (Settings > Update video engine).',
 };
 
-/// Runs imports on the device. Same state stream the old server client had, so the share sheet
-/// and the paste flow render it unchanged.
+/// Where an import came from: the share sheet (saved right away) or a link pasted in the app
+/// (reviewed before saving). Both run through the same [ImportService] in the import worker.
+enum ImportSource { share, paste }
+
+/// Runs imports on the device, one [ImportRun] per link.
 class ImportService {
   ImportService({
     required this.web,
     required this.loadAi,
     this.video,
-    LlmClient Function(AiConfig config)? llmFactory,
-  }) : _llmFactory = llmFactory ?? LlmClient.new;
+    LlmClient Function(AiConfig config, AiTrace trace)? llmFactory,
+  }) : _llmFactory = llmFactory ?? ((config, trace) => LlmClient(config, trace: trace));
 
   final WebImporter web;
 
@@ -156,12 +160,12 @@ class ImportService {
 
   /// The usable AI config, or null without a key. Read per import, so new keys apply right away.
   final Future<AiConfig?> Function() loadAi;
-  final LlmClient Function(AiConfig config) _llmFactory;
+  final LlmClient Function(AiConfig config, AiTrace trace) _llmFactory;
 
   /// Starts an import. The work begins in a microtask, so listeners attached right away see
   /// every state; [ImportRun.current] is [ImportStarting] until then.
-  ImportRun start(String url) {
-    final run = ImportRun._(this, url);
+  ImportRun start(String url, {ImportSource source = ImportSource.paste}) {
+    final run = ImportRun._(this, url, source);
     scheduleMicrotask(run._run);
     return run;
   }
@@ -169,10 +173,14 @@ class ImportService {
 
 /// One running import. Listen to [states]; [cancel] stops the fetch and any AI call.
 class ImportRun {
-  ImportRun._(this._service, this.url);
+  ImportRun._(this._service, this.url, this.source);
 
   final ImportService _service;
   final String url;
+  final ImportSource source;
+
+  /// Header and AI trace for Details (replaced once the AI config, and so the key to hide, is known).
+  ImportLog log = ImportLog();
   final _controller = StreamController<ImportState>.broadcast();
   final _cancelToken = CancelToken();
   ImportState _last = const ImportStarting();
@@ -203,33 +211,45 @@ class ImportRun {
     final clean = cleanShareUrl(url);
     try {
       if (validateUrl(clean) == null) {
-        _emit(stateForResult(ResultFailed(FailReason.invalidUrl, 'not an absolute http(s) URL: $url')));
+        _emit(_withLog(stateForResult(ResultFailed(FailReason.invalidUrl, 'not an absolute http(s) URL: $url'))));
         return;
       }
       _stage('starting');
-      final ai = await _service.loadAi();
+      final ai = await _service.loadAi(); // read from disk for every import, never cached
       if (isCancelled) return;
+      log = ImportLog(secrets: [?ai?.apiKey]);
+      log.note('Entry: ${source.name}');
+      log.note(ai == null ? 'Provider: none (no API key, or the AI settings are incomplete)' : 'Provider: ${ai.provider.label}, model ${ai.model}');
+      log.note('Video reading: ${ai?.isGemini ?? false ? 'yes (Gemini)' : 'no (needs Gemini)'}');
+      log.note('URL: $clean');
       if (detectVideoPlatform(clean) case final platform?) {
         final video = _service.video;
         final result = video == null
             ? ResultFailed(FailReason.videoUnavailable, 'no video engine on this platform')
-            : await video.importUrl(clean, platform, ai: ai, cancelToken: _cancelToken, onStage: _stage);
-        if (!isCancelled) _emit(stateForResult(result));
+            : await video.importUrl(clean, platform, ai: ai, cancelToken: _cancelToken, onStage: _stage, log: log);
+        if (!isCancelled) _emit(_withLog(stateForResult(result)));
         return;
       }
+      log.note('Route: web page');
       final result = await _service.web.importUrl(
         clean,
-        llm: ai == null ? null : _service._llmFactory(ai),
+        llm: ai == null ? null : _service._llmFactory(ai, log.trace),
         cancelToken: _cancelToken,
         onStage: _stage,
       );
-      if (!isCancelled) _emit(stateForResult(result));
+      if (!isCancelled) _emit(_withLog(stateForResult(result)));
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel || isCancelled) return;
-      _emit(ImportFailed(ImportFailure.failed, "The import didn't finish. Please try again.", detail: '$e'));
+      _emit(_withLog(ImportFailed(ImportFailure.failed, "The import didn't finish. Please try again.", detail: '$e')));
     } on Object catch (e) {
       if (isCancelled) return;
-      _emit(ImportFailed(ImportFailure.failed, "The import didn't finish. Please try again.", detail: '$e'));
+      _emit(_withLog(ImportFailed(ImportFailure.failed, "The import didn't finish. Please try again.", detail: '$e')));
     }
   }
+
+  /// Every failure's Details: the header, the reason, then "AI calls:" (always present).
+  ImportState _withLog(ImportState s) => switch (s) {
+    ImportFailed(:final kind, :final message, :final detail) => ImportFailed(kind, message, detail: log.compose(detail)),
+    _ => s,
+  };
 }
