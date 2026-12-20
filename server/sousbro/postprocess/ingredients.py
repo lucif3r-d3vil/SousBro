@@ -47,7 +47,7 @@ _UNITS: dict[str, tuple[str, ...]] = {
     "bunch": ("bunch", "bunches"),
     "can": ("can", "cans", "tin", "tins"),
     "slice": ("slice", "slices"),
-    "piece": ("piece", "pieces", "pc", "pcs"),
+    "piece": ("piece", "pieces"),
     "stalk": ("stalk", "stalks"),
     "head": ("head", "heads"),
     "packet": ("packet", "packets", "pack", "packs", "package", "packages"),
@@ -65,6 +65,9 @@ _UNIT_RE = re.compile(
     r"(?P<unit>" + "|".join(re.escape(a) for a in [*_ALIASES_BY_LENGTH, "t"]) + r")\.?(?![a-z])",
     re.IGNORECASE,
 )
+# Indian count words after a number mean "this many", not a unit: "1 no. green chilli",
+# "2 nos onions", "3 pcs eggs". "no" needs its dot so "no salt" style text is never touched.
+_COUNT_WORD_RE = re.compile(r"(?:no\.|nos\.?|pcs?\.?)(?![a-z])\s*", re.IGNORECASE)
 # Units that make sense without a number: "pinch of salt", "handful of coriander".
 _UNITLESS_OK = {"pinch", "dash", "splash", "handful"}
 
@@ -203,6 +206,10 @@ def parse_ingredient(raw: str) -> Ingredient:
     if quantity is not None and leading_paren:
         notes.insert(0, leading_paren.group(1).strip())
         text = text[leading_paren.end() :]
+
+    count_word = _COUNT_WORD_RE.match(text) if quantity is not None else None
+    if count_word:
+        text = text[count_word.end() :]
 
     # "1 small garlic clove" / "2 large eggs": the size word becomes a note
     size = _SIZE_RE.match(text) if quantity is not None else None
