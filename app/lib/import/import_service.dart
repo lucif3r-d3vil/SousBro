@@ -105,7 +105,10 @@ ImportFailure _failureKind(FailReason r) => switch (r) {
   FailReason.notHtml => ImportFailure.notHtml,
   FailReason.tooLarge => ImportFailure.tooLarge,
   FailReason.noRecipe => ImportFailure.noRecipe,
-  FailReason.aiError => ImportFailure.aiError,
+  FailReason.aiError ||
+  FailReason.aiUnreachable ||
+  FailReason.aiTimeout ||
+  FailReason.aiUploadFailed => ImportFailure.aiError,
   FailReason.videoTooLong => ImportFailure.videoTooLong,
   FailReason.videoNeedsGemini => ImportFailure.videoNeedsGemini,
   FailReason.videoUnavailable => ImportFailure.videoUnavailable,
@@ -119,7 +122,13 @@ String _failedMessage(FailReason r, int? status) => switch (r) {
   FailReason.notHtml => "That link isn't a web page, so there's no recipe to read.",
   FailReason.tooLarge => 'That page is too large to import (over 5 MB).',
   FailReason.noRecipe => "We couldn't find a recipe on this page.",
-  FailReason.aiError => 'Your AI provider returned an error. Check your API key and model in Settings.',
+  FailReason.aiError =>
+    'Your AI provider returned an error${status == null ? '' : ' (HTTP $status)'}. '
+        'Check your API key and model in Settings, or see Details.',
+  FailReason.aiUnreachable =>
+    "Couldn't reach your AI provider: the connection failed or was closed. Check your connection and try again.",
+  FailReason.aiTimeout => 'Your AI provider took too long to answer. Try again; longer videos take longer to read.',
+  FailReason.aiUploadFailed => 'Uploading the video to Gemini failed. Check your connection and try again.',
   FailReason.videoTooLong =>
     'This video is over $maxVideoMinutes minutes and its caption has no ingredient list, '
         'so SousBro would have to listen to all of it. Try a shorter video.',

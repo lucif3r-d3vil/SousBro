@@ -19,9 +19,12 @@ const _maxErrorChars = 2000;
 enum LlmFallbackKind { aiError, noRecipe }
 
 class LlmFallback {
-  const LlmFallback(this.kind, this.reason, {this.statusCode});
+  const LlmFallback(this.kind, this.reason, {this.statusCode, this.errorKind});
   final LlmFallbackKind kind;
   final String reason;
+
+  /// For [LlmFallbackKind.aiError]: network, timeout, upload, HTTP...
+  final LlmErrorKind? errorKind;
 
   /// The provider's HTTP status for [LlmFallbackKind.aiError], when there was one.
   final int? statusCode;
@@ -234,7 +237,12 @@ Future<Object> extractRecipe(
     try {
       reply = await llm.chatJson(messages, cancelToken: cancelToken);
     } on LlmError catch (e) {
-      return LlmFallback(LlmFallbackKind.aiError, 'LLM error: ${e.message}', statusCode: e.statusCode);
+      return LlmFallback(
+        LlmFallbackKind.aiError,
+        'LLM error: ${e.message}',
+        statusCode: e.statusCode,
+        errorKind: e.kind,
+      );
     }
     try {
       final data = jsonDecode(reply);

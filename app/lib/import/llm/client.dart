@@ -3,12 +3,32 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 
 import '../../settings/ai_settings.dart';
+import 'trace.dart';
+
+/// What kind of failure an [LlmError] is, so the app can say what actually went wrong.
+enum LlmErrorKind {
+  /// The provider answered with an HTTP error ([LlmError.statusCode] is set).
+  http,
+
+  /// No answer: connection refused, reset or closed, DNS, TLS.
+  network,
+
+  /// The provider didn't answer (or accept the upload) in time.
+  timeout,
+
+  /// Uploading media to the provider (Gemini Files API) failed.
+  upload,
+
+  /// An answer came back but it wasn't usable.
+  response,
+}
 
 /// The LLM call failed (network, timeout, HTTP error or unexpected response).
 /// Messages never contain the API key.
 class LlmError implements Exception {
-  const LlmError(this.message, {this.statusCode});
+  const LlmError(this.message, {this.statusCode, this.kind = LlmErrorKind.response});
   final String message;
+  final LlmErrorKind kind;
 
   /// The provider's HTTP status, when there was one.
   final int? statusCode;
@@ -52,34 +72,60 @@ abstract interface class ChatJsonClient {
 
 /// Throws the [LlmError] for a non-200 provider answer.
 Never throwProviderError(int status, String body, String model) {
+  const http = LlmErrorKind.http;
   if (status == 404) {
     throw LlmError(
       "model not found, check the model in Settings ('$model'); provider said: ${providerMessage(status, body)}",
       statusCode: status,
+      kind: http,
     );
   }
   if (status == 401 || status == 403) {
     throw LlmError(
       'the provider rejected the API key (HTTP $status): ${providerMessage(status, body)}',
       statusCode: status,
+      kind: http,
     );
   }
   if (status == 429) {
-    throw LlmError('rate limit or quota reached (HTTP 429): ${providerMessage(status, body)}', statusCode: status);
+    throw LlmError(
+      'rate limit or quota reached (HTTP 429): ${providerMessage(status, body)}',
+      statusCode: status,
+      kind: http,
+    );
   }
-  throw LlmError('LLM HTTP $status: ${providerMessage(status, body)}', statusCode: status);
+  throw LlmError('LLM HTTP $status: ${providerMessage(status, body)}', statusCode: status, kind: http);
 }
 
-/// Dio failure -> [LlmError]. Cancellation is rethrown unchanged.
-LlmError llmNetworkError(DioException e) {
-  final what = switch (e.type) {
-    DioExceptionType.connectionTimeout ||
-    DioExceptionType.sendTimeout ||
-    DioExceptionType.receiveTimeout => 'timed out',
-    DioExceptionType.badCertificate => 'invalid HTTPS certificate',
-    _ => 'could not reach the provider',
+/// The underlying cause of a dio failure, URLs redacted ("HttpException: Connection closed
+/// before full header was received").
+String dioCause(DioException e) {
+  final inner = e.error;
+  final text = inner != null
+      ? '${inner.runtimeType}: ${inner is Exception || inner is Error ? _short(inner) : inner}'
+      : (e.message ?? '');
+  return scrubUrls(text.isEmpty ? e.type.name : '${e.type.name}, $text');
+}
+
+String _short(Object o) {
+  final s = o.toString();
+  return s.length > 300 ? '${s.substring(0, 300)}…' : s;
+}
+
+/// Dio failure -> [LlmError] (timeout vs network, with the cause). Cancellation is rethrown
+/// unchanged by callers.
+LlmError llmNetworkError(DioException e, {String what = 'LLM request'}) {
+  final cause = dioCause(e);
+  return switch (e.type) {
+    DioExceptionType.connectionTimeout => LlmError('$what timed out connecting ($cause)', kind: LlmErrorKind.timeout),
+    DioExceptionType.sendTimeout => LlmError('$what timed out sending ($cause)', kind: LlmErrorKind.timeout),
+    DioExceptionType.receiveTimeout => LlmError(
+      '$what timed out waiting for the answer ($cause)',
+      kind: LlmErrorKind.timeout,
+    ),
+    DioExceptionType.badCertificate => LlmError('$what failed: invalid HTTPS certificate', kind: LlmErrorKind.network),
+    _ => LlmError('$what failed: could not reach the provider ($cause)', kind: LlmErrorKind.network),
   };
-  return LlmError('LLM request failed: $what');
 }
 
 /// Minimal client for any OpenAI-compatible chat completions API.

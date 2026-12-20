@@ -1,4 +1,5 @@
 import '../data/recipe.dart';
+import 'llm/client.dart' show LlmErrorKind;
 
 /// How an on-device import ended. [ImportService] turns this into an `ImportState` for the UI.
 sealed class ImportResult {
@@ -38,7 +39,10 @@ enum FailReason {
   notHtml,
   tooLarge,
   noRecipe, // no recipe data, and the AI found none either
-  aiError, // the AI call itself failed (key, quota, model, network)
+  aiError, // the provider answered with an error (key, quota, model, bad request)
+  aiUnreachable, // no answer from the provider (connection refused, reset or closed)
+  aiTimeout, // the provider didn't answer in time
+  aiUploadFailed, // uploading the video/audio to Gemini failed
   videoTooLong, // over the duration cap, and the caption has no ingredient list
   videoNeedsGemini, // the caption isn't enough and the provider can't read audio
   videoUnavailable, // removed, unsupported, or the video engine failed
@@ -50,3 +54,11 @@ class ResultFailed extends ImportResult {
   final String detail; // technical, shown behind "Details"
   final int? httpStatus;
 }
+
+/// The [FailReason] for an AI call that failed with [kind].
+FailReason failReasonForAi(LlmErrorKind? kind) => switch (kind) {
+  LlmErrorKind.network => FailReason.aiUnreachable,
+  LlmErrorKind.timeout => FailReason.aiTimeout,
+  LlmErrorKind.upload => FailReason.aiUploadFailed,
+  _ => FailReason.aiError,
+};
