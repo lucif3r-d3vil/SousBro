@@ -28,6 +28,8 @@ class Recipe {
     required this.createdAt,
     required this.updatedAt,
     this.deletedAt,
+    this.editedAt,
+    this.imagePath,
   });
 
   final String id;
@@ -55,8 +57,58 @@ class Recipe {
   final DateTime updatedAt;
   final DateTime? deletedAt;
 
-  /// llm / video imports are best-effort: the app asks the user to check them.
-  bool get needsCheck => extractionMethod == 'llm' || extractionMethod == 'video';
+  /// App-only (not in the Recipe JSON): when the user last saved it from the editor.
+  final DateTime? editedAt;
+
+  /// App-only (not in the Recipe JSON): file name of a picked photo in the app's image folder.
+  /// Shown instead of [imageUrl], which always stays the source's image.
+  final String? imagePath;
+
+  /// llm / video imports are best-effort: the app asks the user to check them until they've
+  /// reviewed (saved from the editor) once.
+  bool get needsCheck => editedAt == null && (extractionMethod == 'llm' || extractionMethod == 'video');
+
+  Recipe copyWith({
+    String? id,
+    String? title,
+    List<IngredientGroup>? ingredientGroups,
+    List<RecipeStep>? steps,
+    List<String>? tags,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+    Object? editedAt = _keep,
+    Object? imagePath = _keep,
+    Object? deletedAt = _keep,
+  }) => Recipe(
+    id: id ?? this.id,
+    title: title ?? this.title,
+    description: description,
+    servings: servings,
+    prepMin: prepMin,
+    cookMin: cookMin,
+    totalMin: totalMin,
+    ingredientGroups: ingredientGroups ?? this.ingredientGroups,
+    steps: steps ?? this.steps,
+    tags: tags ?? this.tags,
+    cuisine: cuisine,
+    mealType: mealType,
+    diet: diet,
+    nutrition: nutrition,
+    imageUrl: imageUrl,
+    sourceUrl: sourceUrl,
+    sourceAuthor: sourceAuthor,
+    sourcePlatform: sourcePlatform,
+    language: language,
+    notes: notes,
+    extractionMethod: extractionMethod,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: deletedAt == _keep ? this.deletedAt : deletedAt as DateTime?,
+    editedAt: editedAt == _keep ? this.editedAt : editedAt as DateTime?,
+    imagePath: imagePath == _keep ? this.imagePath : imagePath as String?,
+  );
+
+  static const _keep = Object();
 
   factory Recipe.fromJson(Map<String, dynamic> j, {String? extractionMethod}) {
     final now = DateTime.now().toUtc();
@@ -154,6 +206,7 @@ class RecipeSummary {
     required this.id,
     required this.title,
     this.imageUrl,
+    this.imagePath,
     this.sourceAuthor,
     this.sourcePlatform,
     this.sourceUrl,
@@ -161,6 +214,7 @@ class RecipeSummary {
   final String id;
   final String title;
   final String? imageUrl;
+  final String? imagePath;
   final String? sourceAuthor;
   final String? sourcePlatform;
   final String? sourceUrl;

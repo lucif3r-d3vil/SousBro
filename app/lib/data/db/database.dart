@@ -36,6 +36,9 @@ class Recipes extends Table {
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
   DateTimeColumn get deletedAt => dateTime().nullable()();
+  // v2: app-only, not in the Recipe JSON.
+  DateTimeColumn get editedAt => dateTime().nullable()();
+  TextColumn get imagePath => text().nullable()();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -82,7 +85,7 @@ class AppDatabase extends _$AppDatabase {
       driftDatabase(name: 'sousbro', native: const DriftNativeOptions(shareAcrossIsolates: true));
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -92,6 +95,13 @@ class AppDatabase extends _$AppDatabase {
         "CREATE VIRTUAL TABLE recipe_search USING fts5("
         "recipe_id UNINDEXED, title, ingredients, tokenize = 'unicode61 remove_diacritics 2')",
       );
+    },
+    // Additive only: never drop or rewrite existing recipes.
+    onUpgrade: (m, from, to) async {
+      if (from < 2) {
+        await m.addColumn(recipes, recipes.editedAt);
+        await m.addColumn(recipes, recipes.imagePath);
+      }
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA busy_timeout = 5000');
@@ -130,6 +140,8 @@ class AppDatabase extends _$AppDatabase {
         createdAt: r.createdAt,
         updatedAt: r.updatedAt,
         deletedAt: Value(r.deletedAt),
+        editedAt: Value(r.editedAt),
+        imagePath: Value(r.imagePath),
       ),
     );
     // Children are replaced wholesale (ingredients go with their groups via cascade).
@@ -172,7 +184,7 @@ class AppDatabase extends _$AppDatabase {
   /// Live list of recipes, newest first. A non-empty [query] searches titles and ingredients.
   Stream<List<RecipeSummary>> watchRecipes({String query = ''}) {
     final match = ftsQuery(query);
-    const cols = 'r.id, r.title, r.image_url, r.source_author, r.source_platform, r.source_url';
+    const cols = 'r.id, r.title, r.image_url, r.image_path, r.source_author, r.source_platform, r.source_url';
     final sql = match == null
         ? 'SELECT $cols FROM recipes r WHERE r.deleted_at IS NULL ORDER BY r.created_at DESC'
         : 'SELECT $cols FROM recipe_search s JOIN recipes r ON r.id = s.recipe_id '
@@ -188,6 +200,7 @@ class AppDatabase extends _$AppDatabase {
             id: row.read<String>('id'),
             title: row.read<String>('title'),
             imageUrl: row.readNullable<String>('image_url'),
+            imagePath: row.readNullable<String>('image_path'),
             sourceAuthor: row.readNullable<String>('source_author'),
             sourcePlatform: row.readNullable<String>('source_platform'),
             sourceUrl: row.readNullable<String>('source_url'),
@@ -270,6 +283,25 @@ class AppDatabase extends _$AppDatabase {
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
       deletedAt: row.deletedAt,
+      editedAt: row.editedAt,
+      imagePath: row.imagePath,
     );
   }
+
+  /// Soft delete (a tombstone) or, with null, undo it. Tombstones are purged by [purgeDeleted].
+  Future<void> setDeleted(String id, DateTime? at) =>
+      (update(recipes)..where((r) => r.id.equals(id))).write(RecipesCompanion(deletedAt: Value(at)));
+
+  /// Hard-deletes recipes soft-deleted before [cutoff] (children go by cascade) and returns
+  /// their local image file names, so the caller can delete the files.
+  Future<List<String>> purgeDeleted(DateTime cutoff) => transaction(() async {
+    final old = await (select(recipes)..where((r) => r.deletedAt.isSmallerThanValue(cutoff))).get();
+    if (old.isEmpty) return const <String>[];
+    final ids = [for (final r in old) r.id];
+    for (final id in ids) {
+      await customStatement('DELETE FROM recipe_search WHERE recipe_id = ?', [id]);
+    }
+    await (delete(recipes)..where((r) => r.id.isIn(ids))).go();
+    return [for (final r in old) ?r.imagePath];
+  });
 }

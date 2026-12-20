@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'data/db/database.dart';
+import 'data/image_store.dart';
 import 'data/recipe.dart';
 import 'import/import_service.dart';
 import 'import/video/video_bridge.dart';
@@ -16,6 +17,7 @@ import 'settings/ai_settings.dart';
 /// Overridden in main() / shareMain() with the opened instances.
 final sharedPrefsProvider = Provider<SharedPreferences>((ref) => throw UnimplementedError());
 final databaseProvider = Provider<AppDatabase>((ref) => throw UnimplementedError());
+final imageStoreProvider = Provider<ImageStore>((ref) => throw UnimplementedError());
 
 final aiSettingsStoreProvider = Provider<AiSettingsStore>((ref) => AiSettingsStore(ref.watch(sharedPrefsProvider)));
 final apiKeyStoreProvider = Provider<ApiKeyStore>((ref) => SecureApiKeyStore());

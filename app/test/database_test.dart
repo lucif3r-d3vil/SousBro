@@ -1,7 +1,11 @@
-import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/drift.dart' show Variable, driftRuntimeOptions;
+
+import 'dart:io';
+
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sousbro/data/db/database.dart';
+import 'package:sousbro/data/image_store.dart';
 import 'package:sousbro/data/recipe.dart';
 import 'package:sousbro/ui/format.dart';
 
@@ -136,5 +140,60 @@ void main() {
     expect(ingredientText(const Ingredient(raw: 'Salt to taste', item: 'Salt to taste')), 'Salt to taste');
     expect(formatQuantity(0.999), '1');
     expect(formatQuantity(1.2), '1.2');
+  });
+
+  test('soft delete hides a recipe from the list and search; undo brings it back', () async {
+    await db.saveRecipe(_paneerTikka());
+    const id = '0b6a6a9e-2f4e-4a51-9b8f-6d3f1a2c7e10';
+    await db.setDeleted(id, DateTime.utc(2026, 12, 20));
+    expect(await db.watchRecipes().first, isEmpty);
+    expect(await db.watchRecipes(query: 'paneer').first, isEmpty);
+    expect((await db.getRecipe(id))!.deletedAt, DateTime.utc(2026, 12, 20));
+
+    await db.setDeleted(id, null);
+    expect((await db.watchRecipes().first).single.id, id);
+    expect((await db.watchRecipes(query: 'paneer').first).single.id, id);
+  });
+
+  test('edited_at and image_path round-trip', () async {
+    final r = _paneerTikka().copyWith(editedAt: DateTime.utc(2026, 12, 21), imagePath: 'a.jpg');
+    await db.saveRecipe(r);
+    final back = (await db.getRecipe(r.id))!;
+    expect(back.editedAt, DateTime.utc(2026, 12, 21));
+    expect(back.imagePath, 'a.jpg');
+    expect(back.needsCheck, isFalse, reason: 'a reviewed video import no longer asks for a check');
+    expect((await db.watchRecipes().first).single.imagePath, 'a.jpg');
+  });
+
+  test('purge removes tombstones older than 30 days with their photos, keeps the rest', () async {
+    final tmp = await Directory.systemTemp.createTemp('sousbro_img');
+    addTearDown(() => tmp.delete(recursive: true));
+    final images = ImageStore(tmp);
+    final src = File('${tmp.path}/src.jpg')..writeAsBytesSync([1, 2, 3]);
+    final oldPhoto = await images.add(src.path);
+    final keptPhoto = await images.add(src.path);
+    final now = DateTime.utc(2026, 12, 20);
+
+    await db.saveRecipe(
+      _paneerTikka().copyWith(id: 'old', imagePath: oldPhoto, deletedAt: now.subtract(const Duration(days: 31))),
+    );
+    await db.saveRecipe(
+      _paneerTikka().copyWith(id: 'recent', imagePath: keptPhoto, deletedAt: now.subtract(const Duration(days: 29))),
+    );
+    await db.saveRecipe(_paneerTikka().copyWith(id: 'live'));
+
+    expect(await purgeTombstones(db, images, now: now), 1);
+    expect(await db.getRecipe('old'), isNull);
+    expect(images.file(oldPhoto).existsSync(), isFalse);
+    expect(await db.getRecipe('recent'), isNotNull);
+    expect(images.file(keptPhoto).existsSync(), isTrue);
+    expect(await db.getRecipe('live'), isNotNull);
+    final orphans = await db
+        .customSelect(
+          'SELECT COUNT(*) AS c FROM ingredient_groups WHERE recipe_id = ?',
+          variables: [Variable.withString('old')],
+        )
+        .getSingle();
+    expect(orphans.read<int>('c'), 0);
   });
 }
