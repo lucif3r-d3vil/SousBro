@@ -1,83 +1,152 @@
 <p align="center">
-  <img src="branding/svg/lockup-horizontal.svg" alt="SousBro" width="420">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="branding/svg/lockup-horizontal-dark.svg">
+    <img src="branding/svg/lockup-horizontal.svg" alt="SousBro" width="420">
+  </picture>
 </p>
 
-**SousBro** is a free, open-source recipe saver for Android. Share a recipe link with it and SousBro turns the page into a clean, structured recipe you can organize, scale and cook from.
+<p align="center"><b>Save any recipe. Cook it your way.</b></p>
 
-- **No import limits:** everything runs on your phone. AI steps use your own API key (a free Gemini key is enough).
-- **No server, no account:** the app fetches pages and talks to your AI provider directly. Nothing goes through a SousBro backend, because there isn't one.
-- **Android-first, offline-first, open formats:** your recipes live in a local database on your device. No lock-in.
+<p align="center">
+  <a href="LICENSE"><img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-23744A"></a>
+  <img alt="Flutter" src="https://img.shields.io/badge/Flutter-3.47-02569B?logo=flutter&logoColor=white">
+  <img alt="Platform: Android" src="https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white">
+  <a href="https://github.com/lucif3r-d3vil/SousBro/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/lucif3r-d3vil/SousBro/actions/workflows/ci.yml/badge.svg"></a>
+</p>
 
-> **Status:** early development. Web recipe import works on the device today. Video import (YouTube, Instagram, TikTok) is next.
+SousBro is a free, open-source recipe saver for Android. Share a link from a food blog, YouTube or
+Instagram, and SousBro turns it into a clean, structured recipe that lives on your phone.
 
-## How import works
+> **Status: early development.** Importing works today. Editing, scaling, cook mode and meal
+> planning are on the [roadmap](#roadmap). There's no release build yet.
 
-1. Share a link to SousBro (or paste it in the app). Tracking parameters are stripped first.
-2. The phone fetches the page over HTTPS, the way a browser would.
-3. If the page has schema.org recipe data (most food blogs do), SousBro maps it directly. **No AI and no key needed.**
-4. If it doesn't, SousBro sends the page's main text to the AI provider you chose, with your key. The AI only copies ingredient lines from the page. Quantities and units come from SousBro's own deterministic parser, and lines that aren't in the page are rejected. These imports get a "check this import" hint.
-5. If a site blocks the request (a login, a paywall or bot protection), SousBro tells you so. It never tries to get around it.
+## Why SousBro
 
-## AI settings (bring your own key)
+- **Free and open source.** GPL-3.0-or-later. No ads, no subscription, no tracking.
+- **No account.** Nothing to sign up for. Your recipes stay in a database on your phone.
+- **No import limits.** Imports run on your phone, so nobody meters them.
+- **Bring your own free AI key.** Most recipe sites import with no AI at all. For the rest, and for
+  videos, SousBro uses your own key: a free Gemini key is enough.
+- **No server.** The app talks to the recipe site and your AI provider directly. There is no SousBro
+  backend to go down, get sold or read your recipes.
 
-In **Settings → AI provider**, pick one:
+## What works today
 
-| Provider | Base URL | Model |
-|---|---|---|
-| Gemini (default) | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-3.5-flash-lite` |
-| OpenRouter | `https://openrouter.ai/api/v1` | required. Pick one at openrouter.ai/models (models ending in `:free` cost nothing) |
-| Custom | any OpenAI-compatible HTTPS endpoint | required |
+- **Import from any recipe site.** Share a link to SousBro, or paste it in the app. Pages with
+  schema.org recipe data (most food blogs) import without AI, including named ingredient groups.
+- **AI fallback** for pages without recipe data, using your key. The AI only copies ingredient lines
+  from the page, and lines that aren't on the page are rejected.
+- **Video import** from YouTube (videos, Shorts, youtu.be links) and Instagram reels and posts. TikTok
+  and Facebook links go through the same path but have had less testing. If the caption already
+  lists the ingredients, only the caption is read.
+- **Ingredient parsing** into quantity, range, unit, item and note, including fractions ("1½"),
+  ranges ("2-3 cloves") and Indian kitchen measures (katori, pinch). The original line is always kept.
+- **Your recipe list** with search across titles and ingredients, and a recipe page that always shows
+  the source link and the creator.
+- **A "check this import" hint** on anything the AI read, so you know to double-check it.
+- **Honest failures.** Login walls, paywalls, private or age-restricted videos and bot checks are
+  reported as such. SousBro never tries to get around them.
 
-Get a free Gemini key at [aistudio.google.com](https://aistudio.google.com/apikey). Keys are stored per provider in Android's encrypted storage (`flutter_secure_storage`) and only ever sent to that provider. **Test** checks the key by listing the provider's models.
+## How it works
 
-## Build
+```
+link ─► clean tracking params ─┬─► web page ─► schema.org data? ── yes ─► recipe (no AI)
+                               │                      └── no ──► page text ─► your AI ─► recipe
+                               │
+                               └─► video link ─► yt-dlp reads title + caption
+                                     ├─ caption lists ingredients ─► your AI reads the caption ─► recipe
+                                     └─ otherwise (Gemini) ─► the video's audio, or a public YouTube
+                                        link, plus the caption ─► Gemini ─► recipe
+```
 
-Needs the Flutter stable SDK and the Android SDK.
+Quantities and units always come from SousBro's own rule-based parser, never from the AI, so scaling
+(coming soon) works on numbers you can trust. Videos are read with
+[yt-dlp](https://github.com/yt-dlp/yt-dlp) on the phone. Audio is sent to Gemini's API and deleted
+right after. Other AI providers get the caption only.
+
+## Getting started
+
+1. **Install the app.** Release APKs are coming soon to
+   [Releases](https://github.com/lucif3r-d3vil/SousBro/releases). Until then,
+   [build it from source](#build-from-source).
+2. **Get a free Gemini API key** at [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
+   You only need it for pages without recipe data and for videos.
+3. **Paste the key** in SousBro under **Settings → AI provider** and tap **Test**.
+4. **Share a recipe link** to SousBro from your browser, YouTube or Instagram.
+
+OpenRouter and any OpenAI-compatible HTTPS endpoint work too. Reading a video's audio needs Gemini.
+
+## Build from source
+
+You need Flutter (stable, 3.47 or later) and the Android SDK.
 
 ```bash
 cd app
 flutter pub get
-flutter test
+dart run build_runner build --delete-conflicting-outputs   # drift database code
 flutter analyze
+flutter test
 
-# split arm64 debug APK for manual install
+# arm64 debug APK
 flutter build apk --debug --split-per-abi --target-platform android-arm64
 adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
 ```
 
-## Repo layout
+For an F-Droid-style build, add `--dart-define=SOUSBRO_FDROID=true`. This turns the video engine's
+automatic updates off by default (they can still be switched on in Settings).
 
-| Folder | What |
-|---|---|
-| `app/` | The Flutter app |
-| `legacy/` | The old Python import server, kept only as reference for the Dart port. It will be deleted. |
-| `branding/` | Official logo and icons |
-| `docs/` | Backlog and docs |
+## Privacy
 
-## Data model
+**What leaves your phone, and where it goes:**
 
-Recipes are stored and exported as JSON close to schema.org `Recipe`:
+| To | What | When |
+|---|---|---|
+| The recipe site or video platform | A normal HTTPS request for the page or video, like a browser. For videos: metadata, and the audio when needed | When you import a link |
+| Where the recipe's photo is hosted | A request for the photo | When a recipe is shown |
+| Your AI provider (e.g. Google for Gemini) | The page's text, or a video's title and caption, plus its audio or YouTube link (Gemini only). Your API key, to that provider only | Only when an import needs AI |
+| GitHub (`api.github.com`, `github.com`) | An update check and download for yt-dlp | Once a week when you import a video (can be turned off), or when you tap **Update video engine** |
 
-```
-Recipe {
-  id: uuid, title, description?, servings?, prep_min?, cook_min?, total_min?,
-  ingredient_groups: [{ name?, items: [{ raw, quantity?, quantity_max?, unit?, item, note? }] }],
-  steps: [{ text, timer_sec? }],
-  tags: [], cuisine?, meal_type?, diet: [],
-  nutrition?: { kcal?, protein_g?, carbs_g?, fat_g? },
-  image_url?, source_url?, source_author?, source_platform?,
-  language?, notes?, created_at, updated_at, deleted_at?
-}
-```
+**What never leaves your phone:** your recipe collection and your API key (kept in Android's
+encrypted storage, never in logs or exports). There are no analytics, no crash reporting, no ads and
+no SousBro servers.
 
-- `raw` is the ingredient line exactly as the source wrote it. It is always kept.
-- Ranges use `quantity_max`: "2-3 cloves garlic" is `quantity: 2, quantity_max: 3, unit: "clove"`.
-- Units are canonical names: metric (`g`, `ml`, ...), US (`cup`, `tbsp`, `oz`, ...) and Indian kitchen measures (`katori`, `pinch`, ...).
+## Roadmap
 
-## Ethics
+- Import review screen: check and fix an import before it's saved
+- Recipe editing, cookbooks, tags, scaling and a metric/US toggle
+- Cook mode with step timers
+- Meal planner and a merged grocery list
+- Instagram login, for reels that need you to be signed in
+- Image and text import
+- Release builds on GitHub, then F-Droid
 
-SousBro is for personal use. It fetches a page only when you ask, one at a time, like a browser. It never crawls in the background, never bypasses bot protection or paywalls, and always keeps the source link and creator.
+See [docs/BACKLOG.md](docs/BACKLOG.md) for details.
+
+## Screenshots
+
+Coming with the first release. See [docs/screenshots/](docs/screenshots/).
+
+## Contributing
+
+Bug reports, especially imports that fail, are very welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Credits
+
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp) reads video links.
+- [youtubedl-android](https://github.com/JunkFood02/youtubedl-android) runs yt-dlp on Android.
+- [Seal](https://github.com/JunkFood02/Seal) was the inspiration for running yt-dlp on the phone.
+- [recipe-scrapers](https://github.com/hhursev/recipe-scrapers) was the original reference for
+  reading recipe pages.
+- [Bricolage Grotesque](https://fonts.google.com/specimen/Bricolage+Grotesque) and
+  [Inter](https://rsms.me/inter/) fonts, under the SIL Open Font License.
+- Built with [Flutter](https://flutter.dev). Every library's license is listed in the app under
+  **Settings → Open-source licenses**.
 
 ## License
 
-SousBro is free software under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`). Video import uses [youtubedl-android](https://github.com/JunkFood02/youtubedl-android) (GPLv3).
+SousBro is free software: you can redistribute it and/or modify it under the terms of the
+[GNU General Public License](LICENSE), version 3 or (at your option) any later version.
+
+SousBro is for personal use. It fetches a page only when you ask, one at a time, like a browser. It
+never crawls in the background, never bypasses bot protection or paywalls, and always keeps the
+source link and creator.
