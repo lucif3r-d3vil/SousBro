@@ -25,36 +25,23 @@ Bricolage Grotesque (700/800) and Inter (400/500/600) are bundled as TTFs in `as
 their OFL licenses (shown under Settings → Open-source licenses). The app makes no runtime font
 requests.
 
-## Server connection and cleartext HTTP
+## Network
 
-The server URL is set in Settings (default `http://localhost:8000`). "Test connection" calls `/health`.
+The app talks HTTPS only: to the recipe sites you share, your AI provider, and GitHub for yt-dlp
+updates. There is no server and no cleartext exception. See the root README's Privacy section.
 
-| Build   | Plain `http://` allowed to                       | Config |
-|---------|--------------------------------------------------|--------|
-| release | `localhost` and `127.0.0.1` only; HTTPS elsewhere | `android/app/src/main/res/xml/network_security_config.xml` |
-| debug   | any host                                         | `android/app/src/debug/res/xml/network_security_config.xml` |
+## Video engine
 
-So a release build talks to a laptop server over USB (`adb reverse`), or to a remote server over HTTPS.
+Video links go through `VideoBridge.kt`, a platform channel over
+[youtubedl-android](https://github.com/JunkFood02/youtubedl-android) (yt-dlp with a bundled Python).
+Its version is pinned once, as `youtubedlAndroidVersion` in `android/app/build.gradle.kts`. To
+upgrade: bump it, build, then import a YouTube Short and an Instagram reel on a device.
 
-### Phone over USB (no LAN exposure)
-
-Run the server with Docker Compose (API, worker and Redis; the API is published on
-`127.0.0.1:8000` only):
-
-```bash
-cd deploy && cp -n .env.example .env                                   # then fill in the LLM settings in .env
-docker compose up -d --build
-curl http://127.0.0.1:8000/health                                      # {"status":"ok"}
-adb devices                                                            # phone listed as "device"
-adb reverse tcp:8000 tcp:8000                                          # phone's localhost:8000 -> laptop's
-cd ../app && flutter pub get && dart run build_runner build --delete-conflicting-outputs
-flutter run
-```
-
-Without Docker (server development): `cd server && uv run uvicorn sousbro.api.main:app` plus
-`uv run python -m sousbro.worker` in a second terminal, with a local Redis.
-
-`adb reverse` lasts until the phone is unplugged or adb restarts: re-run it after reconnecting.
+- The first video import unpacks Python into app storage (a few seconds, shown as a stage).
+- Downloads go to `cacheDir/video/<import id>/` and are deleted after every import.
+- yt-dlp updates itself from GitHub weekly (Settings toggle). `--dart-define=SOUSBRO_FDROID=true`
+  turns that off by default.
+- Native libs are extracted on install (`useLegacyPackaging`), as the library requires.
 
 ## Share to import
 
@@ -63,5 +50,4 @@ transparent window, so the import shows as a bottom sheet over the app that shar
 hands off to the main app through `sousbro://open/recipe/<id>`. Both engines open the same drift DB
 (shared isolate when in one process; WAL + 5 s busy timeout otherwise).
 
-Cancel only stops polling on the device: the server job keeps running and its result expires
-(see `docs/BACKLOG.md`).
+Cancel stops the import on the device: the page fetch, the yt-dlp process and any AI call.
