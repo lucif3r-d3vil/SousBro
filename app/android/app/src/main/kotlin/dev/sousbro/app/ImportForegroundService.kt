@@ -73,6 +73,14 @@ class ImportForegroundService : Service() {
                     stopIfIdle()
                 }
             }
+            ACTION_CANCEL_ALL -> {
+                pending.clear()
+                if (workerReady) {
+                    workerChannel?.invokeMethod("cancelAll", null) // the worker then reports "idle"
+                } else {
+                    stopIfIdle()
+                }
+            }
             else -> stopIfIdle()
         }
         return START_NOT_STICKY
@@ -178,6 +186,7 @@ class ImportForegroundService : Service() {
         private const val WAKE_LOCK_MS = 15 * 60 * 1000L
         private const val ACTION_ENQUEUE = "dev.sousbro.app.ENQUEUE_IMPORT"
         private const val ACTION_CANCEL = "dev.sousbro.app.CANCEL_IMPORT"
+        private const val ACTION_CANCEL_ALL = "dev.sousbro.app.CANCEL_ALL_IMPORTS"
         private const val EXTRA_ID = "id"
         private const val EXTRA_URL = "url"
         private const val EXTRA_SOURCE = "source"
@@ -226,6 +235,12 @@ class ImportForegroundService : Service() {
                                     .setAction(ACTION_CANCEL)
                                     .putExtra(EXTRA_ID, call.argument<String>("id")),
                             )
+                        }
+                        result.success(null)
+                    }
+                    "cancelAll" -> {
+                        if (instance != null) {
+                            ctx.startService(Intent(ctx, ImportForegroundService::class.java).setAction(ACTION_CANCEL_ALL))
                         }
                         result.success(null)
                     }

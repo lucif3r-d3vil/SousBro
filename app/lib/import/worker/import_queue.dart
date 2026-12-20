@@ -95,6 +95,20 @@ class ImportQueue {
     return gone.isNotEmpty;
   }
 
+  /// Cancels the running job and drops every waiting one (the service then stops, see
+  /// [QueueHost.idle]). Returns how many jobs were stopped.
+  int cancelAll() {
+    final gone = _waiting.toList();
+    _waiting.clear();
+    for (final j in gone) {
+      _write(() => inbox.remove(j.id));
+      host.dropped(j);
+    }
+    final running = _current != null;
+    if (running) _run?.cancel();
+    return gone.length + (running ? 1 : 0);
+  }
+
   void _write(Future<void> Function() w) {
     _writes = _writes.then((_) => w()).catchError((Object _) {}); // the list is best effort
   }

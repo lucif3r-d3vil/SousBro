@@ -8,6 +8,7 @@ import 'data/db/database.dart';
 import 'data/image_store.dart';
 import 'data/recipe.dart';
 import 'import/background_import.dart';
+import 'import/import_cleanup.dart';
 import 'import/import_inbox.dart';
 import 'import/import_service.dart';
 import 'import/llm/ai_chain.dart';
@@ -37,6 +38,19 @@ final backgroundImportProvider = Provider<BackgroundImport>((ref) => BackgroundI
 
 /// Results of background imports (overridden in main()).
 final importInboxProvider = Provider<ImportInbox>((ref) => throw UnimplementedError());
+
+/// The Imports screen's clear actions (never touch saved recipes).
+final importsCleanerProvider = Provider<ImportsCleaner>((ref) {
+  final bg = ref.watch(backgroundImportProvider);
+  final bridge = ref.watch(videoBridgeProvider);
+  return ImportsCleaner(
+    inbox: ref.watch(importInboxProvider),
+    cancel: bg.cancel,
+    cancelAll: bg.cancelAll,
+    discardClips: bridge.discardRetained,
+    clearNotification: bg.clearResult,
+  );
+});
 
 final webImporterProvider = Provider<WebImporter>((ref) => WebImporter());
 

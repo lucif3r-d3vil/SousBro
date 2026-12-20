@@ -99,6 +99,8 @@ Future<void> runImportWorker() async {
         );
       case 'cancel':
         return queue.cancel(args['id'] as String?);
+      case 'cancelAll':
+        return queue.cancelAll();
     }
     return null;
   });

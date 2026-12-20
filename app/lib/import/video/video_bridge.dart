@@ -63,6 +63,9 @@ abstract interface class VideoBridge {
   /// Deletes kept downloads older than [maxAge].
   Future<void> purgeRetained(Duration maxAge);
 
+  /// Deletes the downloads kept for a retry of [importId] (its entry was cleared).
+  Future<void> discardRetained(String importId);
+
   /// On-device OCR of about [fps] frames per second (at most [maxFrames]), near-identical frames
   /// skipped. [dataPath] holds `tessdata/`; every file in [hashes] is checked first.
   Future<OcrFrames> ocrFrames(
@@ -165,6 +168,9 @@ class MethodChannelVideoBridge implements VideoBridge {
 
   @override
   Future<void> purgeRetained(Duration maxAge) => _call<int>('purgeRetained', {'maxAgeMs': maxAge.inMilliseconds});
+
+  @override
+  Future<void> discardRetained(String importId) => _call<bool>('discardRetained', {'importId': importId});
 
   @override
   Future<OcrFrames> ocrFrames(

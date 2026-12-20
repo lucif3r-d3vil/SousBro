@@ -128,6 +128,8 @@ class FakeBridge implements VideoBridge {
   @override
   Future<void> purgeRetained(Duration maxAge) async {}
   @override
+  Future<void> discardRetained(String importId) async {}
+  @override
   Future<OcrFrames> ocrFrames(
     String path, {
     required String processId,

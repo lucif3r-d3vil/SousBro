@@ -48,6 +48,7 @@ class VideoBridge private constructor(private val appContext: Context) : MethodC
             "retain" -> work(result) { retain(call.arg("processId"), call.arg("importId")) }
             "findRetained" -> work(result) { findRetained(call.arg("importId"), call.arg("name")) }
             "purgeRetained" -> work(result) { purgeRetained(call.argument<Number>("maxAgeMs")!!.toLong()) }
+            "discardRetained" -> work(result) { File(retainedDir(), safeId(call.arg("importId"))).deleteRecursively() }
             "ocrFrames" -> work(result) {
                 FrameOcr.read(
                     call.arg("path"),
