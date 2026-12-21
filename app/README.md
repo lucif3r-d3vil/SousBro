@@ -39,8 +39,7 @@ upgrade: bump it, build, then import a YouTube Short and an Instagram reel on a 
 
 - The first video import unpacks Python into app storage (a few seconds, shown as a stage).
 - Downloads go to `cacheDir/video/<import id>/` and are deleted after every import.
-- yt-dlp updates itself from GitHub weekly (Settings toggle). `--dart-define=SOUSBRO_FDROID=true`
-  turns that off by default.
+- yt-dlp updates itself from GitHub weekly (Settings toggle, on by default).
 - Native libs are extracted on install (`useLegacyPackaging`), as the library requires.
 
 ## Release builds

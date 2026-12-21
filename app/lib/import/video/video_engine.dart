@@ -2,15 +2,13 @@
 /// that runs when a video import starts, so nothing runs in the background.
 ///
 /// Updates download from api.github.com / github.com (yt-dlp's releases), the only hosts the app
-/// talks to besides the AI provider and the links the user shares. F-Droid builds pass
-/// `--dart-define=SOUSBRO_FDROID=true`, which turns the toggle off by default.
+/// talks to besides the AI provider and the links the user shares.
 library;
 
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'video_bridge.dart';
 
-const fdroidBuild = bool.fromEnvironment('SOUSBRO_FDROID');
 const autoUpdateInterval = Duration(days: 7);
 
 class VideoEngineSettings {
@@ -23,7 +21,7 @@ class VideoEngineSettings {
   /// Re-reads shared_preferences (each Flutter engine caches its own copy).
   Future<void> reload() => _prefs.reload();
 
-  bool get autoUpdate => _prefs.getBool(_autoKey) ?? !fdroidBuild;
+  bool get autoUpdate => _prefs.getBool(_autoKey) ?? true;
   Future<void> setAutoUpdate(bool on) => _prefs.setBool(_autoKey, on);
 
   DateTime? get lastCheck {

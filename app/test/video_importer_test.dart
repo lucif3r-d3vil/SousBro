@@ -731,7 +731,7 @@ void main() {
     }
 
     final now = DateTime.utc(2026, 12, 20);
-    test('on by default (non-F-Droid build), first check runs and is remembered', () async {
+    test('on by default, first check runs and is remembered', () async {
       final (e, bridge, settings) = await engine({}, now);
       expect(settings.autoUpdate, isTrue);
       final stages = <String>[];

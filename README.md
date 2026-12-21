@@ -119,9 +119,6 @@ flutter build apk --debug --split-per-abi --target-platform android-arm64
 adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
 ```
 
-For an F-Droid-style build, add `--dart-define=SOUSBRO_FDROID=true`. This turns the video engine's
-automatic updates off by default (they can still be switched on in Settings).
-
 ## Privacy
 
 **What leaves your phone, and where it goes:**
@@ -144,7 +141,6 @@ no SousBro servers.
 - Backup and export of your recipes (they live only on your phone for now)
 - Image and text import
 - Household sharing and a home-screen widget
-- F-Droid
 
 See [docs/BACKLOG.md](docs/BACKLOG.md) for details.
 
