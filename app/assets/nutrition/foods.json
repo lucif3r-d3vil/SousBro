@@ -42,7 +42,7 @@
 {"desc":"Spices, pepper, black","fdc":170931,"id":"black-pepper","ml":0.467,"name":"black pepper","per100":[251,10.4,64.0,3.3,25.3],"src":"sr","syn":["pepper","kali mirch","miri","peppercorn","black pepper powder","काळी मिरी"]},
 {"desc":"Blackberries, raw","fdc":173946,"id":"blackberry","ml":0.609,"name":"blackberry","per100":[43,1.4,9.6,0.5,5.3],"src":"sr","syn":[]},
 {"desc":"Blueberries, raw","fdc":171711,"id":"blueberry","ml":0.626,"name":"blueberry","per100":[57,0.7,14.5,0.3,2.4],"src":"sr","syn":[]},
-{"desc":"Egg, whole, cooked, hard-boiled","fdc":173424,"id":"boiled-egg","ml":0.575,"name":"boiled egg","pc":{"large":50.0,"piece":50.0},"per100":[155,12.6,1.1,10.6,0.0],"src":"sr","syn":["hard boiled egg","hard-boiled egg","ubla anda"]},
+{"desc":"Egg, whole, cooked, hard-boiled","fdc":173424,"id":"boiled-egg","ml":0.575,"name":"boiled egg","pc":{"large":50.0,"piece":50.0},"per100":[155,12.6,1.1,10.6,0.0],"src":"sr","syn":["cooked egg","hard boiled egg","hard-boiled egg","ubla anda"]},
 {"desc":"Potatoes, boiled, cooked without skin, flesh, without salt","fdc":170440,"id":"boiled-potato","ml":0.659,"name":"boiled potato","pc":{"large":300.0,"medium":167.0,"small":125.0},"per100":[86,1.7,20.0,0.1,1.8],"src":"sr","syn":["cooked potato"]},
 {"desc":"Cabbage, chinese (pak-choi), raw","fdc":170390,"id":"bok-choy","ml":0.296,"name":"bok choy","pc":{"head":840.0,"leaf":14.0},"per100":[13,1.5,2.2,0.2,1.0],"src":"sr","syn":["pak choi"]},
 {"desc":"Gourd, white-flowered (calabash), raw","fdc":169232,"id":"bottle-gourd","ml":0.49,"name":"bottle gourd","per100":[14,0.6,3.4,0.0,0.5],"src":"sr","syn":["lauki","dudhi","ghiya","दुधी","लौकी"]},

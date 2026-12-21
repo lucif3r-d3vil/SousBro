@@ -383,7 +383,7 @@ coffee|sr:171890|Beverages, coffee, brewed, prepared with tap water|brewed coffe
 instant coffee|sr:171893|Beverages, coffee, instant, regular, powder|coffee powder
 tea|sr:173227|Beverages, tea, black, brewed, prepared with tap water|chai,brewed tea
 tea leaf|~sr:173230|Beverages, tea, instant, unsweetened, powder|tea powder,chai patti|ml=0.4
-boiled egg|sr:173424|Egg, whole, cooked, hard-boiled|hard boiled egg,hard-boiled egg,ubla anda|piece=50
+boiled egg|sr:173424|Egg, whole, cooked, hard-boiled|cooked egg,hard boiled egg,hard-boiled egg,ubla anda|piece=50
 cooked chicken|sr:171477|Chicken, broilers or fryers, breast, meat only, cooked, roasted|shredded chicken,roast chicken,leftover chicken,grilled chicken
 mixed vegetable|sr:170471|Vegetables, mixed, frozen, unprepared|frozen mixed vegetable,mixed veg,mix veg|ml=0.57
 muskmelon|sr:169092|Melons, cantaloupe, raw|cantaloupe,kharbooja,kharbuja
