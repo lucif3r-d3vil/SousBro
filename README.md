@@ -133,7 +133,6 @@ no SousBro servers.
 - Cookbooks, tags, scaling and a metric/US toggle
 - Cook mode with step timers
 - Meal planner and a merged grocery list
-- Instagram login, for reels that need you to be signed in
 - Image and text import
 - F-Droid
 

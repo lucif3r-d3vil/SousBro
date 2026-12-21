@@ -645,10 +645,11 @@ void main() {
       expect(await h.run(ytShort, gemini), isA<ResultOk>());
     });
 
-    test('Instagram login wall: blocked, "Instagram login coming soon"', () async {
+    test('Instagram login wall: blocked, suggests pasting the text', () async {
       final h = Harness(FakeBridge(infoError: '[Instagram] C0dEreel: Main webpage is locked behind the login page.'));
       final r = await h.run(igReel, gemini) as ResultBlocked;
-      expect(r.message, 'Instagram requires a login to see this video. Instagram login is coming soon.');
+      expect(r.message, instagramRestrictedMessage);
+      expect(r.message, "This reel is restricted by Instagram and can't be imported. Try pasting the recipe text instead.");
       expect(r.reason, startsWith('login: '));
     });
 
@@ -851,7 +852,7 @@ void main() {
       final all = await svc(h.importer, gemini, FakeAdapter()).start(igReel).states.toList();
       final last = all.last as ImportFailed;
       expect(last.kind, ImportFailure.blocked);
-      expect(last.message, contains('Instagram login is coming soon'));
+      expect(last.message, instagramRestrictedMessage);
     });
   });
 
