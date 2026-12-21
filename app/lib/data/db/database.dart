@@ -151,6 +151,20 @@ class EmojiOverrides extends Table {
   Set<Column> get primaryKey => {key};
 }
 
+/// v6: which food of the nutrition table an ingredient name means, by nutrition key
+/// (normalized name, "cooked " in front for cooked lines). [foodId] null = the AI found none.
+/// source: user (the "Nutrition match" sheet, wins everywhere) or ai (cached pick).
+@DataClassName('NutritionMatchRow')
+class NutritionMatches extends Table {
+  TextColumn get key => text()();
+  TextColumn get foodId => text().nullable()();
+  TextColumn get source => text()();
+  DateTimeColumn get updatedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {key};
+}
+
 @DriftDatabase(
   tables: [
     Recipes,
@@ -162,6 +176,7 @@ class EmojiOverrides extends Table {
     GroceryItems,
     AisleOverrides,
     EmojiOverrides,
+    NutritionMatches,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -174,7 +189,7 @@ class AppDatabase extends _$AppDatabase {
       driftDatabase(name: 'sousbro', native: const DriftNativeOptions(shareAcrossIsolates: true));
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -203,6 +218,7 @@ class AppDatabase extends _$AppDatabase {
         await m.addColumn(recipes, recipes.intro);
         await m.createTable(emojiOverrides);
       }
+      if (from < 6) await m.createTable(nutritionMatches);
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA busy_timeout = 5000');
@@ -481,6 +497,30 @@ class AppDatabase extends _$AppDatabase {
   /// The user's ingredient emojis, by normalized name.
   Stream<Map<String, String>> watchEmojiOverrides() =>
       select(emojiOverrides).watch().map((rows) => {for (final r in rows) r.key: r.emoji});
+
+  /// Nutrition matches (user choices and cached AI picks), by nutrition key.
+  Stream<Map<String, NutritionMatchRow>> watchNutritionMatches() =>
+      select(nutritionMatches).watch().map((rows) => {for (final r in rows) r.key: r});
+
+  Future<Map<String, NutritionMatchRow>> nutritionMatchesFor(Iterable<String> keys) async {
+    final rows = await (select(nutritionMatches)..where((m) => m.key.isIn(keys.toSet()))).get();
+    return {for (final r in rows) r.key: r};
+  }
+
+  /// Stores a match. A cached AI pick never replaces the user's own choice.
+  Future<void> setNutritionMatch(String key, String? foodId, {required String source, DateTime? now}) =>
+      transaction(() async {
+        if (source != 'user') {
+          final existing = await (select(nutritionMatches)..where((m) => m.key.equals(key))).getSingleOrNull();
+          if (existing?.source == 'user') return;
+        }
+        await into(nutritionMatches).insertOnConflictUpdate(
+          NutritionMatchRow(key: key, foodId: foodId, source: source, updatedAt: (now ?? DateTime.now()).toUtc()),
+        );
+      });
+
+  /// Forgets the match for [key] (back to the offline match).
+  Future<void> clearNutritionMatch(String key) => (delete(nutritionMatches)..where((m) => m.key.equals(key))).go();
 
   /// Remembers [emoji] for every ingredient named [key] (normalized); null forgets it.
   Future<void> setEmojiOverride(String key, String? emoji) => emoji == null

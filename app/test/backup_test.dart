@@ -145,6 +145,8 @@ Future<void> _fill(_Env e) async {
       );
   await e.db.into(e.db.aisleOverrides).insert(AisleOverridesCompanion.insert(key: 'paneer', aisle: 'dairy'));
   await e.db.setEmojiOverride('toor dal', '🟡');
+  await e.db.setNutritionMatch('toor dal', 'toor-dal', source: 'user', now: _t('2026-03-01T00:00:00Z'));
+  await e.db.setNutritionMatch('kokum', null, source: 'ai', now: _t('2026-03-02T00:00:00Z'));
 }
 
 /// Every table, setting and photo, as comparable JSON.
@@ -190,6 +192,8 @@ void main() {
       'accent_color': 'saffron',
       'show_ingredient_emojis': false,
       'auto_write_intros': true,
+      'show_nutrition': false,
+      'nutrition_ai_match': false,
     });
     await _fill(e);
     final before = await _dump(e);
@@ -218,6 +222,11 @@ void main() {
     expect(r1.intro!.tips, ['Soak the dal first.']);
     expect(await fresh.db.watchEmojiOverrides().first, {'toor dal': '🟡'});
     expect(fresh.prefs.getString('accent_color'), 'saffron');
+    final matches = await fresh.db.watchNutritionMatches().first;
+    expect(matches['toor dal']!.foodId, 'toor-dal');
+    expect(matches['kokum']!.foodId, isNull);
+    expect(opened.counts.nutritionMatches, 2);
+    expect(fresh.prefs.getBool('show_nutrition'), isFalse);
   });
 
   test('replace all takes a safety backup first and drops photos nobody uses', () async {
@@ -329,7 +338,7 @@ void main() {
       final msg = await reject(_zip({'manifest.json': _manifest(99), 'recipes.json': []}));
       expect(msg, contains('newer version of SousBro'));
       expect(
-        await reject(_zip({'manifest.json': _manifest(5, formatVersion: 3), 'recipes.json': []})),
+        await reject(_zip({'manifest.json': _manifest(6, formatVersion: 4), 'recipes.json': []})),
         contains('newer version'),
       );
     });
@@ -438,6 +447,52 @@ void main() {
     expect(got.dietMark, isNull);
     expect(got.intro, isNull);
     expect(await e.db.watchEmojiOverrides().first, isEmpty);
+  });
+
+  test('a format-2 (schema 5) backup restores: no nutrition matches; merge keeps the newer match', () async {
+    final f = File('${Directory.systemTemp.createTempSync().path}/v5.sousbro')
+      ..writeAsBytesSync(
+        _zip({
+          'manifest.json': _manifest(5, formatVersion: 2),
+          'recipes.json': [recipeToBackupJson(_recipe('v5'))],
+          'emoji_overrides.json': [
+            {'key': 'paneer', 'emoji': '🧀'},
+          ],
+        }),
+      );
+    final e = await _env({});
+    final opened = await e.service.open(f);
+    expect(opened.manifest.formatVersion, 2);
+    expect(opened.counts.nutritionMatches, 0);
+    await e.service.restore(opened, RestoreMode.merge);
+    await opened.close();
+    expect((await e.db.getRecipe('v5'))!.title, 'Dal');
+    expect(await e.db.watchEmojiOverrides().first, {'paneer': '🧀'});
+    expect(await e.db.watchNutritionMatches().first, isEmpty);
+
+    // A format-3 file: by key, the newer updated_at wins; bad rows are dropped.
+    await e.db.setNutritionMatch('paneer', 'paneer', source: 'user', now: _t('2026-05-01T00:00:00Z'));
+    await e.db.setNutritionMatch('besan', 'besan', source: 'user', now: _t('2026-05-01T00:00:00Z'));
+    final g = File('${Directory.systemTemp.createTempSync().path}/v6.sousbro')
+      ..writeAsBytesSync(
+        _zip({
+          'manifest.json': _manifest(6, formatVersion: 3),
+          'recipes.json': [],
+          'nutrition_matches.json': [
+            {'key': 'paneer', 'food_id': 'ricotta', 'source': 'user', 'updated_at': '2026-04-01T00:00:00.000Z'},
+            {'key': 'besan', 'food_id': 'atta', 'source': 'user', 'updated_at': '2026-06-01T00:00:00.000Z'},
+            {'key': 'kokum', 'food_id': null, 'source': 'ai', 'updated_at': '2026-06-01T00:00:00.000Z'},
+            {'key': 'evil', 'food_id': 3, 'source': 'user', 'updated_at': '2026-06-01T00:00:00.000Z'},
+            {'key': 'odd', 'food_id': 'onion', 'source': 'guess', 'updated_at': '2026-06-01T00:00:00.000Z'},
+          ],
+        }),
+      );
+    final o2 = await e.service.open(g);
+    expect(o2.counts.nutritionMatches, 3);
+    await e.service.restore(o2, RestoreMode.merge);
+    await o2.close();
+    final m = await e.db.watchNutritionMatches().first;
+    expect(m.map((k, v) => MapEntry(k, v.foodId)), {'paneer': 'paneer', 'besan': 'atta', 'kokum': null});
   });
 
   test('a damaged intro or unknown diet mark is dropped, the recipe kept', () {

@@ -12,6 +12,7 @@ import 'generated_migrations/schema_v1.dart' as v1;
 import 'generated_migrations/schema_v2.dart' as v2;
 import 'generated_migrations/schema_v3.dart' as v3;
 import 'generated_migrations/schema_v4.dart' as v4;
+import 'generated_migrations/schema_v5.dart' as v5;
 
 void main() {
   late SchemaVerifier verifier;
@@ -155,10 +156,10 @@ void main() {
     await db.close();
   });
 
-  test('every older schema (v1..v4) migrates to the current v5 schema', () async {
+  test('every older schema (v1..v5) migrates to the current v6 schema', () async {
     for (final from in [1, 2, 3, 4]) {
       final db = AppDatabase(await verifier.startAt(from));
-      await verifier.migrateAndValidate(db, 5);
+      await verifier.migrateAndValidate(db, 6);
       await db.close();
     }
   });
@@ -207,6 +208,35 @@ void main() {
     final summary = (await db.watchRecipes().first).single;
     expect(summary.ingredientNames, ['chicken']);
     expect(summary.dietMark, 'veg');
+    await db.close();
+  });
+
+  test('v5 -> v6 keeps recipes, emoji choices and intros; nutrition matches start empty and work', () async {
+    final schema = await verifier.schemaAt(5);
+    final old = v5.DatabaseAtV5(schema.newConnection());
+    await old.customStatement(
+      "INSERT INTO recipes (id, title, tags, diet, created_at, updated_at, diet_mark) "
+      "VALUES ('r1', 'Paneer bhurji', '[]', '[]', '2026-03-02T03:04:05.000Z', '2026-03-02T03:04:05.000Z', 'veg')",
+    );
+    await old.customStatement("INSERT INTO ingredient_groups (id, recipe_id, position) VALUES (1, 'r1', 0)");
+    await old.customStatement(
+      "INSERT INTO ingredients (group_id, position, raw, quantity, unit, item) "
+      "VALUES (1, 0, '200 g paneer', 200.0, 'g', 'paneer')",
+    );
+    await old.customStatement("INSERT INTO emoji_overrides (key, emoji) VALUES ('paneer', '🧀')");
+    await old.close();
+
+    final db = AppDatabase(schema.newConnection());
+    final r = (await db.getRecipe('r1'))!;
+    expect(r.dietMark, 'veg');
+    expect(r.ingredientGroups.single.items.single.quantity, 200);
+    expect(await db.watchEmojiOverrides().first, {'paneer': '🧀'});
+    expect(await db.watchNutritionMatches().first, isEmpty);
+
+    await db.setNutritionMatch('paneer', 'paneer', source: 'user', now: DateTime.utc(2026, 4, 1));
+    await db.setNutritionMatch('paneer', 'ricotta', source: 'ai');
+    final m = (await db.watchNutritionMatches().first)['paneer']!;
+    expect((m.foodId, m.source), ('paneer', 'user'), reason: 'an AI pick never replaces the user choice');
     await db.close();
   });
 }
