@@ -9,6 +9,7 @@ import '../../plan/plan_providers.dart';
 import '../../providers.dart';
 import '../plan/plan_screen.dart' show confirm;
 import '../share_text.dart' as share;
+import '../ingredient_icon.dart';
 import 'grocery_actions.dart';
 
 enum _Menu { clearTicked, clearAll, pantry }
@@ -159,6 +160,12 @@ class _ItemTileState extends ConsumerState<_ItemTile> {
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(title: Text(item.name, style: Theme.of(c).textTheme.titleMedium)),
+            if (ref.read(showEmojisProvider))
+              ListTile(
+                leading: const Icon(Icons.emoji_emotions_outlined),
+                title: const Text('Change emoji'),
+                onTap: () => Navigator.pop(c, 'emoji'),
+              ),
             ListTile(
               leading: const Icon(Icons.swap_horiz),
               title: const Text('Move to another aisle'),
@@ -176,6 +183,7 @@ class _ItemTileState extends ConsumerState<_ItemTile> {
     if (!mounted || choice == null) return;
     final db = ref.read(databaseProvider);
     if (choice == 'remove') return db.deleteGroceryItem(item.id);
+    if (choice == 'emoji') return editIngredientEmoji(context, ref, item.name);
     final aisle = await showDialog<Aisle>(
       context: context,
       builder: (c) => SimpleDialog(
@@ -211,7 +219,18 @@ class _ItemTileState extends ConsumerState<_ItemTile> {
             value: done,
             onChanged: (v) => ref.read(databaseProvider).setGroceryChecked(item.id, v ?? false),
           ),
-          title: Text(item.name, style: style),
+          title: ref.watch(showEmojisProvider)
+              ? Row(
+                  children: [
+                    Opacity(
+                      opacity: done ? 0.4 : 1,
+                      child: IngredientIconView(name: item.name, size: 20),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(item.name, style: style)),
+                  ],
+                )
+              : Text(item.name, style: style),
           subtitle: item.amount == null && sources.isEmpty
               ? null
               : Text(

@@ -4,12 +4,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 
+import '../data/diet_mark.dart';
 import '../data/recipe.dart';
+import '../grocery/ingredient_emoji.dart';
 import '../import/import_panel.dart';
 import '../providers.dart';
 import 'imports_screen.dart';
 import '../theme/brand.dart';
 import 'format.dart';
+import 'recipe_chips.dart';
 import 'recipe_image.dart';
 
 /// The SousBro icon's size in the home screen header; the wordmark scales with it.
@@ -120,6 +123,7 @@ class _RecipeCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final source = sourceLabel(recipe.sourcePlatform, recipe.sourceUrl);
+    final mark = DietMark.fromKey(recipe.dietMark) ?? inferDietMarkFromNames(recipe.ingredientNames);
     return Card(
       child: InkWell(
         onTap: () => context.push('/recipe/${recipe.id}'),
@@ -130,7 +134,11 @@ class _RecipeCard extends StatelessWidget {
               height: 104,
               child: Hero(
                 tag: 'recipe-image-${recipe.id}',
-                child: RecipeImage(url: recipe.imageUrl, imagePath: recipe.imagePath),
+                child: RecipeImage(
+                  url: recipe.imageUrl,
+                  imagePath: recipe.imagePath,
+                  emoji: mainEmoji(recipe.title, recipe.ingredientNames),
+                ),
               ),
             ),
             Expanded(
@@ -145,7 +153,15 @@ class _RecipeCard extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
+                    RecipeChips(
+                      compact: true,
+                      mark: mark,
+                      minutes: recipe.totalMin,
+                      servings: recipe.servings,
+                      cuisine: recipe.cuisine,
+                    ),
+                    const SizedBox(height: 6),
                     Wrap(
                       spacing: 6,
                       runSpacing: 4,

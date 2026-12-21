@@ -62,6 +62,7 @@ sousbro/
 - Screen wake for cook mode: wakelock_plus
 - Backups: `archive` (zip); automatic backups run in WorkManager (`androidx.work:work-runtime`, `BackupWorker.kt`); files through SAF (`FilesBridge.kt`), no plugin
 - Home-screen widget: home_widget
+- Accent "Wallpaper colours" (Material You, Android 12+): dynamic_color
 - Video: youtubedl-android (`io.github.junkfood02.youtubedl-android:library`, pinned in `android/app/build.gradle.kts`) behind a Kotlin platform channel (`VideoBridge.kt`); Gemini's native API reads the audio or a public YouTube URL
 - Lint: `flutter analyze` (flutter_lints). Tests: `flutter test` with mocktail and mocked dio.
 
@@ -101,6 +102,12 @@ Recipe {
 - Units are canonical names: metric (`g`, `ml`, ...), US (`cup`, `tbsp`, `oz`, ...) and Indian kitchen measures (`katori`, `pinch`, ...).
 - Every import must store `source_url` and the creator handle when known. Never drop attribution.
 - `extraction_method` (`schema` | `llm` | `video`) is stored with the recipe. `llm` and `video` mean the app shows a "check this import" hint.
+- App-only fields (drift v5, in backups, never in the Recipe JSON): `diet_mark` (the user's `veg`/`nonveg` choice; null = inferred from ingredients, eggs count as non-veg as per FSSAI, `lib/data/diet_mark.dart`) and `intro` ("About this dish", AI-written, `lib/data/recipe_intro.dart`). Ingredient emoji choices are a table by normalized name (`emoji_overrides`).
+
+## Ingredient emojis and "About this dish"
+
+- Emojis come from an offline map (`lib/grocery/ingredient_emoji.dart`): phrases first, then the item's head noun; anything unsure falls back to its aisle icon, never a guessed emoji. Long-press sets the user's emoji for every recipe.
+- The intro prompt (`introSystemPrompt`, `introPromptVersion`) gets the recipe as delimited data only and runs through the AI chain with its cost rules. Any number in the intro must already be in the recipe (else one retry, then fail); a tip with such a number is dropped.
 
 ## Import pipeline (on device)
 
@@ -135,7 +142,7 @@ Rules:
 
 ## Meal plan and grocery list
 
-- Local-only (drift v4: `meal_plan_entries`, `grocery_items`, `aisle_overrides`), never in the Recipe JSON. Pantry staples are a shared_preferences setting.
+- Local-only (drift v4+: `meal_plan_entries`, `grocery_items`, `aisle_overrides`), never in the Recipe JSON. Pantry staples are a shared_preferences setting.
 - A plan entry's `servings` scales its recipe; for a recipe without servings it is a multiplier (`entryFactor`).
 - Entries of a soft-deleted recipe are hidden (Undo restores them) and go with the recipe when it's purged.
 - Regenerating the list replaces generated items, keeps manual ones, and keeps ticks of items still on the list (same normalized name + aisle).
@@ -149,6 +156,7 @@ Rules:
 ## Backup and restore
 
 - One `.sousbro` file (a zip): `manifest.json` (format, app version, DB schema version, created_at, counts), one JSON file per kind of data (recipes with tombstones and app fields, translations, meal plan, grocery list, aisle overrides, allowlisted settings) and `images/` (local photos). Format: `lib/backup/backup_format.dart`.
+- Format 2 added `diet_mark`, `intro` and `emoji_overrides.json`; format 1 backups still restore.
 - **Never secrets.** Settings come from an allowlist of non-secret shared_preferences keys (`backupSettingKeys`); a custom base URL with credentials or a query is dropped; `lib/backup/` never touches secure storage. Tests enforce this.
 - Restore validates everything before writing: foreign or damaged files and newer schema/format versions are refused; older ones are migrated (`migrateBackupFiles`). Merge: by id, the newer `updated_at` wins (ties keep the phone's copy); local-only data stays. Replace all: a safety backup in app storage first (last 3 kept).
 - When the DB schema changes, add a step to `migrateBackupFiles` and a test for the older backup.

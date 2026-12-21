@@ -11,6 +11,7 @@ import '../../data/translation.dart';
 import '../../providers.dart';
 import '../format.dart';
 import '../recipe_detail_screen.dart' show LanguageToggle;
+import '../ingredient_icon.dart';
 import 'scale_controls.dart';
 import 'timer_bar.dart';
 
@@ -204,7 +205,7 @@ class _CookModeViewState extends ConsumerState<CookModeView> with WidgetsBinding
   }
 }
 
-class _IngredientsTab extends StatelessWidget {
+class _IngredientsTab extends ConsumerWidget {
   const _IngredientsTab({required this.recipe, required this.scaleFor, required this.ticked, required this.onToggle});
   final Recipe recipe;
 
@@ -214,9 +215,13 @@ class _IngredientsTab extends StatelessWidget {
   final void Function(String key) onToggle;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final big = theme.textTheme.titleLarge;
+    final showEmojis = ref.watch(showEmojisProvider);
+    // Emojis come from the original names (a translation's names may not be in the map).
+    String nameAt(int gi, int ii, Ingredient i) =>
+        scaleFor.ingredientGroups.elementAtOrNull(gi)?.items.elementAtOrNull(ii)?.item ?? i.item;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
       children: [
@@ -238,6 +243,8 @@ class _IngredientsTab extends StatelessWidget {
               ticked: ticked.contains('$gi-$ii'),
               style: big,
               onTap: () => onToggle('$gi-$ii'),
+              leading: showEmojis ? IngredientIconView(name: nameAt(gi, ii, i), size: 26) : null,
+              onLongPress: showEmojis ? () => editIngredientEmoji(context, ref, nameAt(gi, ii, i)) : null,
             ),
         ],
       ],
@@ -246,17 +253,30 @@ class _IngredientsTab extends StatelessWidget {
 }
 
 class _TickRow extends StatelessWidget {
-  const _TickRow({super.key, required this.text, required this.ticked, required this.style, required this.onTap});
+  const _TickRow({
+    super.key,
+    required this.text,
+    required this.ticked,
+    required this.style,
+    required this.onTap,
+    this.leading,
+    this.onLongPress,
+  });
   final String text;
   final bool ticked;
   final TextStyle? style;
   final VoidCallback onTap;
+
+  /// The ingredient's emoji, when emojis are on.
+  final Widget? leading;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     return InkWell(
       onTap: onTap,
+      onLongPress: onLongPress,
       borderRadius: BorderRadius.circular(8),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
@@ -264,7 +284,8 @@ class _TickRow extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Icon(ticked ? Icons.check_circle : Icons.circle_outlined, size: 28, color: ticked ? muted : null),
-            const SizedBox(width: 14),
+            const SizedBox(width: 10),
+            if (leading case final l?) ...[Opacity(opacity: ticked ? 0.4 : 1, child: l), const SizedBox(width: 8)],
             Expanded(
               child: Text(
                 text,

@@ -5,10 +5,13 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../cook/cook_view.dart';
+import '../data/diet_mark.dart';
 import '../data/recipe.dart';
 import '../data/db/plan_queries.dart';
 import '../data/recipe_actions.dart';
 import '../data/translation.dart';
+import '../grocery/ingredient_emoji.dart';
+import '../import/llm/intro.dart';
 import '../import/llm/translate.dart';
 import '../plan/plan_dates.dart';
 import '../plan/plan_providers.dart';
@@ -18,6 +21,9 @@ import 'cook/scale_controls.dart';
 import 'cook/timer_bar.dart';
 import 'format.dart';
 import 'plan/plan_dialogs.dart';
+import 'diet_mark_badge.dart';
+import 'ingredient_icon.dart';
+import 'recipe_chips.dart';
 import 'recipe_image.dart';
 
 class RecipeDetailScreen extends ConsumerWidget {
@@ -194,42 +200,76 @@ class _RecipeViewState extends ConsumerState<_RecipeView> {
     final shown = translations.where((t) => t.lang == _lang).firstOrNull;
     final factor = ref.watch(recipeScaleProvider(recipe.id));
     final r = presentRecipe(shown?.applyTo(recipe) ?? recipe, factor: factor, units: ref.watch(unitSystemProvider));
-    final meta = [
-      if (r.servings case final s?) 'Serves ${formatQuantity(s * factor)}',
-      if (r.totalMin ?? _sum(r.prepMin, r.cookMin) case final t?) '$t min',
-    ];
+    final mark = dietMarkFor(recipe);
+    final emoji = mainEmoji(recipe.title, [for (final g in recipe.ingredientGroups) ...g.items.map((i) => i.item)]);
     return Scaffold(
       bottomNavigationBar: TimerBar(recipeId: recipe.id),
       body: CustomScrollView(
         slivers: [
-          SliverAppBar(
-            pinned: true,
-            expandedHeight: 260,
-            actions: [
-              IconButton(
-                icon: const Icon(Icons.edit_outlined),
-                tooltip: 'Edit',
-                onPressed: () => context.push('/recipe/${r.id}/edit'),
+          // White icons on dark round scrims: readable on any photo and on the collapsed bar.
+          Theme(
+            data: theme.copyWith(
+              iconButtonTheme: IconButtonThemeData(
+                style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white),
               ),
-              PopupMenuButton<_Action>(
-                onSelected: (a) => switch (a) {
-                  _Action.plan => _addToPlan(context, ref),
-                  _Action.translate => _translate(),
-                  _Action.duplicate => _duplicate(context, ref),
-                  _Action.delete => _delete(context, ref),
-                },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: _Action.plan, child: Text('Add to plan')),
-                  PopupMenuItem(value: _Action.translate, child: Text('Translate')),
-                  PopupMenuItem(value: _Action.duplicate, child: Text('Duplicate')),
-                  PopupMenuItem(value: _Action.delete, child: Text('Delete')),
-                ],
-              ),
-            ],
-            flexibleSpace: FlexibleSpaceBar(
-              background: Hero(
-                tag: 'recipe-image-${r.id}',
-                child: RecipeImage(url: r.imageUrl, imagePath: r.imagePath, iconSize: 64),
+            ),
+            child: SliverAppBar(
+              pinned: true,
+              expandedHeight: 280,
+              foregroundColor: Colors.white,
+              actions: [
+                IconButton(
+                  icon: const Icon(Icons.edit_outlined),
+                  tooltip: 'Edit',
+                  onPressed: () => context.push('/recipe/${r.id}/edit'),
+                ),
+                PopupMenuButton<_Action>(
+                  onSelected: (a) => switch (a) {
+                    _Action.plan => _addToPlan(context, ref),
+                    _Action.translate => _translate(),
+                    _Action.duplicate => _duplicate(context, ref),
+                    _Action.delete => _delete(context, ref),
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: _Action.plan, child: Text('Add to plan')),
+                    PopupMenuItem(value: _Action.translate, child: Text('Translate')),
+                    PopupMenuItem(value: _Action.duplicate, child: Text('Duplicate')),
+                    PopupMenuItem(value: _Action.delete, child: Text('Delete')),
+                  ],
+                ),
+              ],
+              flexibleSpace: FlexibleSpaceBar(
+                background: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Hero(
+                      tag: 'recipe-image-${r.id}',
+                      child: RecipeImage(url: r.imageUrl, imagePath: r.imagePath, iconSize: 72, emoji: emoji),
+                    ),
+                    // Dark at the bottom, so the white title always meets AA on any photo.
+                    const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          stops: [0, 0.25, 0.5, 1],
+                          colors: [Color(0x66000000), Color(0x00000000), Color(0x33000000), Color(0xD9000000)],
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: 20,
+                      right: 20,
+                      bottom: 16,
+                      child: Text(
+                        r.title,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.headlineMedium?.copyWith(color: Colors.white),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -265,17 +305,22 @@ class _RecipeViewState extends ConsumerState<_RecipeView> {
                     ),
                   const SizedBox(height: 16),
                 ],
-                Text(r.title, style: theme.textTheme.headlineMedium),
-                const SizedBox(height: 8),
-                _SourceRow(recipe: r),
-                if (meta.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text(meta.join('  ·  '), style: theme.textTheme.bodyMedium),
-                ],
+                RecipeChips(
+                  minutes: r.totalMin ?? _sum(r.prepMin, r.cookMin),
+                  servings: r.servings == null ? null : r.servings! * factor,
+                  cuisine: r.cuisine,
+                  mark: mark,
+                  markIsGuess: recipe.dietMark == null,
+                  onMarkTap: () => _pickDietMark(mark),
+                ),
+                const SizedBox(height: 12),
+                _SourceCard(recipe: r),
                 if (r.description case final d? when d.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   Text(d, style: theme.textTheme.bodyLarge),
                 ],
+                const SizedBox(height: 16),
+                _IntroSection(recipe: recipe),
                 if (r.ingredientGroups.isNotEmpty || r.steps.isNotEmpty) ...[
                   const SizedBox(height: 20),
                   FilledButton.icon(
@@ -288,20 +333,21 @@ class _RecipeViewState extends ConsumerState<_RecipeView> {
                 ],
                 if (r.ingredientGroups.isNotEmpty) ...[
                   const SizedBox(height: 28),
-                  Text('Ingredients', style: theme.textTheme.titleLarge),
+                  const SectionHeader(icon: Icons.shopping_basket_outlined, title: 'Ingredients'),
                   const SizedBox(height: 8),
                   ScaleControls(recipe: recipe),
-                  for (final g in r.ingredientGroups) _IngredientGroupView(group: g),
+                  for (final (gi, g) in r.ingredientGroups.indexed)
+                    _IngredientGroupView(group: g, original: recipe.ingredientGroups.elementAtOrNull(gi)),
                 ],
                 if (r.steps.isNotEmpty) ...[
                   const SizedBox(height: 28),
-                  Text('Steps', style: theme.textTheme.titleLarge),
+                  const SectionHeader(icon: Icons.format_list_numbered, title: 'Steps'),
                   const SizedBox(height: 8),
                   for (final (i, s) in r.steps.indexed) _StepView(number: i + 1, step: s),
                 ],
                 if (r.notes case final n? when n.isNotEmpty) ...[
                   const SizedBox(height: 28),
-                  Text('Notes', style: theme.textTheme.titleLarge),
+                  const SectionHeader(icon: Icons.sticky_note_2_outlined, title: 'Notes'),
                   const SizedBox(height: 8),
                   Text(n, style: theme.textTheme.bodyLarge),
                 ],
@@ -311,6 +357,39 @@ class _RecipeViewState extends ConsumerState<_RecipeView> {
         ],
       ),
     );
+  }
+
+  /// Tap on the veg/non-veg chip: the user's choice, or back to the guess.
+  Future<void> _pickDietMark(DietMark? current) async {
+    final guess = inferDietMark(recipe);
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final m in DietMark.values)
+              ListTile(
+                leading: DietMarkBadge(mark: m, size: 22),
+                title: Text(m.label),
+                trailing: recipe.dietMark == m.key ? const Icon(Icons.check) : null,
+                onTap: () => Navigator.pop(context, m.key),
+              ),
+            ListTile(
+              leading: const Icon(Icons.auto_awesome_outlined),
+              title: const Text('From the ingredients'),
+              subtitle: Text(guess == null ? 'No ingredients to go on' : 'Looks ${guess.label.toLowerCase()}'),
+              trailing: recipe.dietMark == null ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.pop(context, ''),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null) return;
+    await ref.read(databaseProvider).setDietMark(recipe.id, picked.isEmpty ? null : picked);
+    ref.invalidate(recipeProvider(recipe.id));
   }
 
   static int? _sum(int? a, int? b) => (a == null && b == null) ? null : (a ?? 0) + (b ?? 0);
@@ -445,40 +524,50 @@ class _CheckImportBanner extends StatelessWidget {
 }
 
 /// Creator and source link: always shown, attribution is never dropped.
-class _SourceRow extends StatelessWidget {
-  const _SourceRow({required this.recipe});
+class _SourceCard extends StatelessWidget {
+  const _SourceCard({required this.recipe});
   final Recipe recipe;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final site = sourceLabel(recipe.sourcePlatform, recipe.sourceUrl);
-    final by = [?recipe.sourceAuthor, ?site].join(' · ');
+    final author = recipe.sourceAuthor;
     final url = recipe.sourceUrl == null ? null : Uri.tryParse(recipe.sourceUrl!);
-    return Row(
-      children: [
-        if (by.isNotEmpty)
-          Flexible(
-            child: Text(by, style: theme.textTheme.bodyMedium, overflow: TextOverflow.ellipsis),
-          ),
-        if (url != null)
-          TextButton.icon(
-            onPressed: () => launchUrl(url, mode: LaunchMode.externalApplication),
-            icon: const Icon(Icons.open_in_new, size: 16),
-            label: const Text('Source'),
-          ),
-      ],
+    if (author == null && site == null && url == null) return const SizedBox.shrink();
+    return Card(
+      margin: EdgeInsets.zero,
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: theme.colorScheme.primaryContainer,
+          foregroundColor: theme.colorScheme.onPrimaryContainer,
+          child: Icon(author != null ? Icons.person_outline : Icons.public),
+        ),
+        title: Text(author ?? site ?? 'Source', maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: author != null && site != null ? Text(site, maxLines: 1, overflow: TextOverflow.ellipsis) : null,
+        trailing: url == null
+            ? null
+            : TextButton.icon(
+                onPressed: () => launchUrl(url, mode: LaunchMode.externalApplication),
+                icon: const Icon(Icons.open_in_new, size: 16),
+                label: const Text('Source'),
+              ),
+      ),
     );
   }
 }
 
-class _IngredientGroupView extends StatelessWidget {
-  const _IngredientGroupView({required this.group});
+class _IngredientGroupView extends ConsumerWidget {
+  const _IngredientGroupView({required this.group, required this.original});
   final IngredientGroup group;
 
+  /// The same group in the original language: emojis are looked up from its item names.
+  final IngredientGroup? original;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final showEmojis = ref.watch(showEmojisProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -489,34 +578,49 @@ class _IngredientGroupView extends StatelessWidget {
           )
         else
           const SizedBox(height: 8),
-        for (final i in group.items)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 5),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Padding(
-                  padding: EdgeInsets.only(top: 8, right: 10),
-                  child: CircleAvatar(radius: 3, backgroundColor: Brand.herb),
-                ),
-                Expanded(
-                  child: Text.rich(
-                    TextSpan(
-                      children: [
-                        TextSpan(text: ingredientText(i)),
-                        if (i.note case final note? when note.isNotEmpty)
+        for (final (k, i) in group.items.indexed)
+          () {
+            final name = original != null && k < original!.items.length ? original!.items[k].item : i.item;
+            return InkWell(
+              onLongPress: showEmojis ? () => editIngredientEmoji(context, ref, name) : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (showEmojis)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: IngredientIconView(name: name),
+                      )
+                    else
+                      const Padding(
+                        padding: EdgeInsets.only(top: 8, right: 10),
+                        child: CircleAvatar(radius: 3, backgroundColor: Brand.herb),
+                      ),
+                    Expanded(
+                      child: Padding(
+                        padding: EdgeInsets.only(top: showEmojis ? 3 : 0),
+                        child: Text.rich(
                           TextSpan(
-                            text: ', $note',
-                            style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+                            children: [
+                              TextSpan(text: ingredientText(i)),
+                              if (i.note case final note? when note.isNotEmpty)
+                                TextSpan(
+                                  text: ', $note',
+                                  style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+                                ),
+                            ],
                           ),
-                      ],
+                          style: theme.textTheme.bodyLarge,
+                        ),
+                      ),
                     ),
-                    style: theme.textTheme.bodyLarge,
-                  ),
+                  ],
                 ),
-              ],
-            ),
-          ),
+              ),
+            );
+          }(),
       ],
     );
   }
@@ -544,6 +648,165 @@ class _StepView extends StatelessWidget {
           const SizedBox(width: 12),
           Expanded(child: Text(step.text, style: theme.textTheme.bodyLarge)),
         ],
+      ),
+    );
+  }
+}
+
+/// "About this dish": the AI-written intro and tips, or a button to write one.
+class _IntroSection extends ConsumerStatefulWidget {
+  const _IntroSection({required this.recipe});
+  final Recipe recipe;
+
+  @override
+  ConsumerState<_IntroSection> createState() => _IntroSectionState();
+}
+
+class _IntroSectionState extends ConsumerState<_IntroSection> {
+  CancelToken? _cancel;
+  String _stage = '';
+
+  Future<void> _write() async {
+    final token = _cancel = CancelToken();
+    setState(() => _stage = '');
+    IntroOutcome out;
+    try {
+      out = await ref
+          .read(recipeIntroWriterProvider)
+          .write(
+            widget.recipe,
+            cancelToken: token,
+            onStage: (s) {
+              if (mounted) setState(() => _stage = s);
+            },
+          );
+    } on Object catch (e) {
+      out = IntroFailed("Couldn't write an intro.", '$e');
+    }
+    if (!mounted) return;
+    setState(() => _cancel = null);
+    if (token.isCancelled) return;
+    switch (out) {
+      case IntroWritten(:final intro):
+        await ref.read(databaseProvider).setIntro(widget.recipe.id, intro);
+        ref.invalidate(recipeProvider(widget.recipe.id));
+      case IntroNeedsKey():
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Writing an intro needs AI. Add a free API key in Settings.'),
+            action: SnackBarAction(label: 'Settings', onPressed: () => context.push('/settings')),
+          ),
+        );
+      case IntroFailed(:final message, :final detail):
+        await showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text("Couldn't write an intro"),
+            content: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(message),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: const Text('Details'),
+                    children: [SelectableText(detail, style: Theme.of(context).textTheme.bodySmall)],
+                  ),
+                ],
+              ),
+            ),
+            actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+          ),
+        );
+    }
+  }
+
+  Future<void> _remove() async {
+    await ref.read(databaseProvider).setIntro(widget.recipe.id, null);
+    ref.invalidate(recipeProvider(widget.recipe.id));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final intro = widget.recipe.intro;
+    if (_cancel != null) {
+      return Row(
+        children: [
+          const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2.5)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(_stage.isEmpty ? 'Writing an intro…' : '${_stage[0].toUpperCase()}${_stage.substring(1)}…'),
+          ),
+          TextButton(onPressed: () => _cancel?.cancel(), child: const Text('Cancel')),
+        ],
+      );
+    }
+    if (intro == null) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: OutlinedButton.icon(
+          onPressed: _write,
+          icon: const Icon(Icons.auto_awesome_outlined),
+          label: const Text('Write an intro'),
+        ),
+      );
+    }
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 4, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(child: Text('About this dish', style: theme.textTheme.titleMedium)),
+                PopupMenuButton<bool>(
+                  tooltip: 'Intro options',
+                  onSelected: (rewrite) => rewrite ? _write() : _remove(),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: true, child: Text('Write again')),
+                    PopupMenuItem(value: false, child: Text('Remove')),
+                  ],
+                ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(intro.text, style: theme.textTheme.bodyLarge),
+                  for (final tip in intro.tips)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(Icons.lightbulb_outline, size: 18, color: theme.colorScheme.onSurfaceVariant),
+                          const SizedBox(width: 8),
+                          Expanded(child: Text(tip, style: theme.textTheme.bodyMedium)),
+                        ],
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Icon(Icons.auto_awesome, size: 14, color: theme.colorScheme.onSurfaceVariant),
+                      const SizedBox(width: 4),
+                      Text(
+                        'AI-written. Check it against the recipe.',
+                        style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

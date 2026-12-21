@@ -16,6 +16,7 @@ import 'import/import_cleanup.dart';
 import 'import/import_inbox.dart';
 import 'import/import_service.dart';
 import 'import/llm/ai_chain.dart';
+import 'import/llm/intro.dart';
 import 'import/llm/translate.dart';
 import 'import/ocr/ocr.dart';
 import 'import/ocr/tessdata.dart';
@@ -98,6 +99,31 @@ final recipeTranslatorProvider = Provider<RecipeTranslator>(
   (ref) =>
       RecipeTranslator(loadChain: () => loadAiChain(ref.read(aiSettingsStoreProvider), ref.read(apiKeyStoreProvider))),
 );
+
+final recipeIntroWriterProvider = Provider<RecipeIntroWriter>(
+  (ref) =>
+      RecipeIntroWriter(loadChain: () => loadAiChain(ref.read(aiSettingsStoreProvider), ref.read(apiKeyStoreProvider))),
+);
+
+/// The user's ingredient emojis (long-press), by normalized name.
+final emojiOverridesProvider = StreamProvider<Map<String, String>>(
+  (ref) => ref.watch(databaseProvider).watchEmojiOverrides(),
+);
+
+const _showEmojisKey = 'show_ingredient_emojis';
+
+/// Settings > Appearance > "Show ingredient emojis" (default on).
+class ShowEmojisController extends Notifier<bool> {
+  @override
+  bool build() => ref.watch(sharedPrefsProvider).getBool(_showEmojisKey) ?? true;
+
+  Future<void> set(bool on) async {
+    state = on;
+    await ref.read(sharedPrefsProvider).setBool(_showEmojisKey, on);
+  }
+}
+
+final showEmojisProvider = NotifierProvider<ShowEmojisController, bool>(ShowEmojisController.new);
 
 final translationsProvider = StreamProvider.autoDispose.family<List<RecipeTranslation>, String>(
   (ref, id) => ref.watch(databaseProvider).watchTranslations(id),
