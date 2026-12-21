@@ -67,6 +67,7 @@ class AiSettingsStore {
 
   static const _providerKey = 'ai_provider';
   static const _autoTranslateKey = 'auto_translate_language';
+  static const _autoIntrosKey = 'auto_write_intros';
   static const _customBaseUrlKey = 'ai_custom_base_url';
   static String _modelKey(AiProvider p) => 'ai_model_${p.name}';
 
@@ -131,6 +132,16 @@ class AiSettingsStore {
   Future<String?> loadAutoTranslateLanguage() async {
     await _prefs.reload();
     return autoTranslateLanguage;
+  }
+
+  /// "Auto-write intros for new imports" (default off).
+  bool get autoWriteIntros => _prefs.getBool(_autoIntrosKey) ?? false;
+  Future<void> setAutoWriteIntros(bool on) => _prefs.setBool(_autoIntrosKey, on);
+
+  /// [autoWriteIntros] read from disk (the import worker caches prefs).
+  Future<bool> loadAutoWriteIntros() async {
+    await _prefs.reload();
+    return autoWriteIntros;
   }
 
   Future<void> save(AiSettings s) async {

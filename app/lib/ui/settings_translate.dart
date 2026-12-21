@@ -4,7 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/translation.dart';
 import '../providers.dart';
 
-/// "Auto-translate new imports to: Off / a language". Read by the import worker at every import.
+/// "Auto-translate new imports to: Off / a language" and "Auto-write intros". Read by the import
+/// worker at every import.
 class TranslationSettingsSection extends ConsumerStatefulWidget {
   const TranslationSettingsSection({super.key});
 
@@ -14,6 +15,7 @@ class TranslationSettingsSection extends ConsumerStatefulWidget {
 
 class _TranslationSettingsSectionState extends ConsumerState<TranslationSettingsSection> {
   late String? _lang = ref.read(aiSettingsStoreProvider).autoTranslateLanguage;
+  late bool _intros = ref.read(aiSettingsStoreProvider).autoWriteIntros;
 
   @override
   Widget build(BuildContext context) {
@@ -40,6 +42,19 @@ class _TranslationSettingsSectionState extends ConsumerState<TranslationSettings
             final code = v == null || v.isEmpty ? null : v;
             await ref.read(aiSettingsStoreProvider).setAutoTranslateLanguage(code);
             setState(() => _lang = code);
+          },
+        ),
+        const SizedBox(height: 8),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Auto-write intros for new imports'),
+          subtitle: const Text(
+            'A short "About this dish" and a few tips, marked AI-written. Uses your AI provider and fallbacks, like imports.',
+          ),
+          value: _intros,
+          onChanged: (on) async {
+            await ref.read(aiSettingsStoreProvider).setAutoWriteIntros(on);
+            setState(() => _intros = on);
           },
         ),
       ],

@@ -4,7 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../providers.dart';
+import 'accent.dart';
 import 'brand.dart';
+
+export 'accent.dart';
 
 /// Settings > Appearance. System follows the phone (Light or Dark, never AMOLED).
 enum AppThemeMode {
@@ -25,7 +28,11 @@ enum AppThemeMode {
     dark || amoled => ThemeMode.dark,
   };
 
-  ThemeData get darkTheme => this == amoled ? BrandTheme.amoled : BrandTheme.dark;
+  ThemeData get darkTheme => darkThemeWith(Accent.tomato);
+
+  /// The dark theme (Dark or AMOLED) in [accent]; [wallpaper] is the phone's dark accent.
+  ThemeData darkThemeWith(Accent accent, {Color? wallpaper}) =>
+      BrandTheme.build(Brightness.dark, amoled: this == amoled, accent: accent, wallpaper: wallpaper);
 }
 
 const _prefsKey = 'app_theme';
@@ -62,6 +69,21 @@ Future<void> syncThemeToPlatform(SharedPreferences prefs) =>
 
 final appThemeProvider = NotifierProvider<AppThemeController, AppThemeMode>(AppThemeController.new);
 
+const _accentKey = 'accent_color';
+
+/// Settings > Appearance > Accent, saved in shared_preferences and applied right away.
+class AccentController extends Notifier<Accent> {
+  @override
+  Accent build() => Accent.fromName(ref.watch(sharedPrefsProvider).getString(_accentKey));
+
+  Future<void> set(Accent accent) async {
+    state = accent;
+    await ref.read(sharedPrefsProvider).setString(_accentKey, accent.name);
+  }
+}
+
+final accentProvider = NotifierProvider<AccentController, Accent>(AccentController.new);
+
 /// The navigation bar matches the theme's background, with readable icons.
 SystemUiOverlayStyle navigationBarStyle(ThemeData theme) {
   final dark = theme.brightness == Brightness.dark;
@@ -71,11 +93,4 @@ SystemUiOverlayStyle navigationBarStyle(ThemeData theme) {
     systemNavigationBarIconBrightness: dark ? Brightness.light : Brightness.dark,
     systemNavigationBarContrastEnforced: false,
   );
-}
-
-/// WCAG relative-luminance contrast ratio of two opaque colours (1 to 21).
-double contrastRatio(Color a, Color b) {
-  final la = a.computeLuminance(), lb = b.computeLuminance();
-  final (hi, lo) = la > lb ? (la, lb) : (lb, la);
-  return (hi + 0.05) / (lo + 0.05);
 }

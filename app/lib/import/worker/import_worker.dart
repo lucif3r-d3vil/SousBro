@@ -7,6 +7,7 @@ import '../../data/db/database.dart';
 import '../../data/image_store.dart';
 import '../../providers.dart';
 import '../auto_translate.dart';
+import '../llm/intro.dart';
 import '../import_inbox.dart';
 import '../import_service.dart';
 import '../ocr/tessdata.dart';
@@ -90,6 +91,12 @@ Future<void> runImportWorker() async {
       container.read(aiSettingsStoreProvider).loadAutoTranslateLanguage,
     ),
     saveTranslation: db.saveTranslation,
+    autoIntro: (recipe, token, onStage) async {
+      if (!await container.read(aiSettingsStoreProvider).loadAutoWriteIntros()) return null;
+      onStage('writing an intro');
+      final out = await container.read(recipeIntroWriterProvider).write(recipe, cancelToken: token, onStage: onStage);
+      return out is IntroWritten ? out.intro : null;
+    },
   );
   await bridge.purgeRetained(retainedClipTtl).catchError((Object _) {});
   workerChannel.setMethodCallHandler((call) async {

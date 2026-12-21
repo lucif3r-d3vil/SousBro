@@ -3,6 +3,7 @@ import 'package:drift_dev/api/migrations_native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sousbro/data/db/database.dart';
 import 'package:sousbro/data/db/plan_queries.dart';
+import 'package:sousbro/data/recipe.dart';
 import 'package:sousbro/grocery/aisles.dart';
 import 'package:sousbro/plan/meal_plan.dart';
 
@@ -10,6 +11,7 @@ import 'generated_migrations/schema.dart';
 import 'generated_migrations/schema_v1.dart' as v1;
 import 'generated_migrations/schema_v2.dart' as v2;
 import 'generated_migrations/schema_v3.dart' as v3;
+import 'generated_migrations/schema_v4.dart' as v4;
 
 void main() {
   late SchemaVerifier verifier;
@@ -17,13 +19,6 @@ void main() {
   setUpAll(() {
     driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
     verifier = SchemaVerifier(GeneratedHelper());
-  });
-
-  test('v1 -> v2 matches the v2 schema', () async {
-    final connection = await verifier.startAt(1);
-    final db = AppDatabase(connection);
-    await verifier.migrateAndValidate(db, 2);
-    await db.close();
   });
 
   test('v1 -> v2 keeps existing recipes, groups, ingredients and steps', () async {
@@ -56,15 +51,6 @@ void main() {
     expect(r.imagePath, isNull);
     expect(r.needsCheck, isTrue, reason: 'an unreviewed llm import still asks for a check');
     await db.close();
-  });
-
-  test('v2 -> v3 matches the v3 schema (and v1 -> v3)', () async {
-    for (final from in [1, 2]) {
-      final connection = await verifier.startAt(from);
-      final db = AppDatabase(connection);
-      await verifier.migrateAndValidate(db, 3);
-      await db.close();
-    }
   });
 
   test('v2 -> v3 keeps existing recipes and their search; translations start empty', () async {
@@ -103,15 +89,6 @@ void main() {
     expect(await db.getTranslations('r2'), isEmpty);
     expect((await db.watchRecipes(query: 'poha').first).single.id, 'r2');
     await db.close();
-  });
-
-  test('v1, v2, v3 -> v4 match the v4 schema', () async {
-    for (final from in [1, 2, 3]) {
-      final connection = await verifier.startAt(from);
-      final db = AppDatabase(connection);
-      await verifier.migrateAndValidate(db, 4);
-      await db.close();
-    }
   });
 
   test('v1 -> v4 keeps a v1 recipe', () async {
@@ -175,6 +152,61 @@ void main() {
     await db.addManualGroceryItem('Matki');
     await db.moveGroceryItem((await db.watchGrocery().first).single, Aisle.grainsDals);
     expect(await db.aisleOverrideMap(), {'matki': Aisle.grainsDals});
+    await db.close();
+  });
+
+  test('every older schema (v1..v4) migrates to the current v5 schema', () async {
+    for (final from in [1, 2, 3, 4]) {
+      final db = AppDatabase(await verifier.startAt(from));
+      await verifier.migrateAndValidate(db, 5);
+      await db.close();
+    }
+  });
+
+  test('v4 -> v5 keeps recipes, plan and aisle choices; new fields start empty and work', () async {
+    final schema = await verifier.schemaAt(4);
+    final old = v4.DatabaseAtV4(schema.newConnection());
+    await old.customStatement(
+      "INSERT INTO recipes (id, title, tags, diet, source_url, created_at, updated_at, edited_at) "
+      "VALUES ('r1', 'Chicken curry', '[]', '[]', 'https://site.example/curry', "
+      "'2026-01-02T03:04:05.000Z', '2026-01-02T03:04:05.000Z', '2026-01-03T00:00:00.000Z')",
+    );
+    await old.customStatement("INSERT INTO ingredient_groups (id, recipe_id, position) VALUES (1, 'r1', 0)");
+    await old.customStatement(
+      "INSERT INTO ingredients (group_id, position, raw, item) VALUES (1, 0, '500 g chicken', 'chicken')",
+    );
+    await old.customStatement(
+      "INSERT INTO meal_plan_entries (id, day, slot, position, recipe_id, created_at) "
+      "VALUES ('p1', '2026-01-05', 'dinner', 0, 'r1', '2026-01-02T03:04:05.000Z')",
+    );
+    await old.customStatement("INSERT INTO aisle_overrides (key, aisle) VALUES ('matki', 'grainsDals')");
+    await old.close();
+
+    final db = AppDatabase(schema.newConnection());
+    final r = (await db.getRecipe('r1'))!;
+    expect(r.title, 'Chicken curry');
+    expect(r.sourceUrl, 'https://site.example/curry');
+    expect(r.ingredientGroups.single.items.single.item, 'chicken');
+    expect(r.dietMark, isNull);
+    expect(r.intro, isNull);
+    expect(await db.aisleOverrideMap(), {'matki': Aisle.grainsDals});
+    expect(await db.select(db.mealPlanEntries).get(), hasLength(1));
+    expect(await db.watchEmojiOverrides().first, isEmpty);
+
+    await db.setDietMark('r1', 'veg');
+    await db.setIntro(
+      'r1',
+      RecipeIntro(text: 'A cosy curry.', tips: const ['Brown the onions well.'], promptVersion: 'intro-v1',
+          createdAt: DateTime.utc(2026, 2, 1)),
+    );
+    await db.setEmojiOverride('chicken', '🐔');
+    final after = (await db.getRecipe('r1'))!;
+    expect(after.dietMark, 'veg');
+    expect(after.intro!.tips, ['Brown the onions well.']);
+    expect(await db.watchEmojiOverrides().first, {'chicken': '🐔'});
+    final summary = (await db.watchRecipes().first).single;
+    expect(summary.ingredientNames, ['chicken']);
+    expect(summary.dietMark, 'veg');
     await db.close();
   });
 }

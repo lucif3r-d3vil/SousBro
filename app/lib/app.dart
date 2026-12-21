@@ -1,3 +1,4 @@
+import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -102,17 +103,21 @@ class SousBroApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final mode = ref.watch(appThemeProvider);
-    return MaterialApp.router(
-      title: 'SousBro',
-      debugShowCheckedModeBanner: false,
-      theme: BrandTheme.light,
-      darkTheme: mode.darkTheme,
-      themeMode: mode.themeMode,
-      routerConfig: routerConfig ?? router,
-      // The navigation bar follows the theme in use (System resolves to light or dark here).
-      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
-        value: navigationBarStyle(Theme.of(context)),
-        child: child ?? const SizedBox.shrink(),
+    final accent = ref.watch(accentProvider);
+    // Wallpaper colours (Material You) come from Android 12+; elsewhere they're null (Tomato).
+    return DynamicColorBuilder(
+      builder: (lightDynamic, darkDynamic) => MaterialApp.router(
+        title: 'SousBro',
+        debugShowCheckedModeBanner: false,
+        theme: BrandTheme.build(Brightness.light, accent: accent, wallpaper: lightDynamic?.primary),
+        darkTheme: mode.darkThemeWith(accent, wallpaper: darkDynamic?.primary),
+        themeMode: mode.themeMode,
+        routerConfig: routerConfig ?? router,
+        // The navigation bar follows the theme in use (System resolves to light or dark here).
+        builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+          value: navigationBarStyle(Theme.of(context)),
+          child: child ?? const SizedBox.shrink(),
+        ),
       ),
     );
   }

@@ -106,6 +106,7 @@ class InboxEntry {
     'stage': stage,
     'recipe': ?recipe?.toJson(),
     'extraction_method': ?recipe?.extractionMethod,
+    'intro': ?recipe?.intro?.toJson(),
     'saved_recipe_id': savedRecipeId,
     'title': title,
     'failure': failure?.name,
@@ -131,7 +132,10 @@ class InboxEntry {
       stage: j['stage'] as String?,
       recipe: j['recipe'] == null
           ? null
-          : Recipe.fromJson(j['recipe'] as Map<String, dynamic>, extractionMethod: j['extraction_method'] as String?),
+          : Recipe.fromJson(
+              j['recipe'] as Map<String, dynamic>,
+              extractionMethod: j['extraction_method'] as String?,
+            ).copyWith(intro: RecipeIntro.tryFromJson(j['intro'])),
       savedRecipeId: j['saved_recipe_id'] as String?,
       title: j['title'] as String?,
       failure: failure == null

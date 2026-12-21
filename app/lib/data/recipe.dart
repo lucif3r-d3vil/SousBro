@@ -1,5 +1,9 @@
 import 'package:uuid/uuid.dart';
 
+import 'recipe_intro.dart';
+
+export 'recipe_intro.dart';
+
 /// The Recipe JSON contract: import, export and backup format (see CLAUDE.md "Core data model").
 /// `extractionMethod` is not part of the Recipe JSON: it comes from the import result.
 class Recipe {
@@ -30,6 +34,8 @@ class Recipe {
     this.deletedAt,
     this.editedAt,
     this.imagePath,
+    this.dietMark,
+    this.intro,
   });
 
   final String id;
@@ -64,6 +70,13 @@ class Recipe {
   /// Shown instead of [imageUrl], which always stays the source's image.
   final String? imagePath;
 
+  /// App-only: the user's veg/non-veg choice ([dietMarkVeg] or [dietMarkNonVeg]); null means
+  /// inferred from the ingredients (see `lib/data/diet_mark.dart`).
+  final String? dietMark;
+
+  /// App-only: "About this dish", AI-written.
+  final RecipeIntro? intro;
+
   /// llm / video imports are best-effort: the app asks the user to check them until they've
   /// reviewed (saved from the editor) once.
   bool get needsCheck => editedAt == null && (extractionMethod == 'llm' || extractionMethod == 'video');
@@ -78,6 +91,8 @@ class Recipe {
     DateTime? updatedAt,
     Object? editedAt = _keep,
     Object? imagePath = _keep,
+    Object? dietMark = _keep,
+    Object? intro = _keep,
     Object? deletedAt = _keep,
     Object? description = _keep,
     Object? notes = _keep,
@@ -109,6 +124,8 @@ class Recipe {
     deletedAt: deletedAt == _keep ? this.deletedAt : deletedAt as DateTime?,
     editedAt: editedAt == _keep ? this.editedAt : editedAt as DateTime?,
     imagePath: imagePath == _keep ? this.imagePath : imagePath as String?,
+    dietMark: dietMark == _keep ? this.dietMark : dietMark as String?,
+    intro: intro == _keep ? this.intro : intro as RecipeIntro?,
   );
 
   static const _keep = Object();
@@ -182,7 +199,10 @@ class IngredientGroup {
   final String? name;
   final List<Ingredient> items;
 
-  Map<String, Object?> toJson() => {'name': name, 'items': [for (final i in items) i.toJson()]};
+  Map<String, Object?> toJson() => {
+    'name': name,
+    'items': [for (final i in items) i.toJson()],
+  };
 
   factory IngredientGroup.fromJson(Map<String, dynamic> j) => IngredientGroup(
     name: j['name'] as String?,
@@ -256,6 +276,11 @@ class RecipeSummary {
     this.sourceAuthor,
     this.sourcePlatform,
     this.sourceUrl,
+    this.servings,
+    this.totalMin,
+    this.cuisine,
+    this.dietMark,
+    this.ingredientNames = const [],
   });
   final String id;
   final String title;
@@ -264,4 +289,15 @@ class RecipeSummary {
   final String? sourceAuthor;
   final String? sourcePlatform;
   final String? sourceUrl;
+  final double? servings;
+
+  /// Total time, or prep + cook when there's no total.
+  final int? totalMin;
+  final String? cuisine;
+
+  /// The user's veg/non-veg choice (app-only); null: inferred from [ingredientNames].
+  final String? dietMark;
+
+  /// Ingredient items, in order (for the veg/non-veg guess and the placeholder emoji).
+  final List<String> ingredientNames;
 }

@@ -88,7 +88,18 @@ Future<_Env> _env(Map<String, Object> prefs) async {
 Future<void> _fill(_Env e) async {
   await e.images.create(recursive: true);
   await File('${e.images.path}/photo-1.jpg').writeAsBytes(List.generate(3000, (i) => i % 251));
-  await e.db.saveRecipe(_recipe('r1', image: 'photo-1.jpg'));
+  await e.db.saveRecipe(
+    _recipe('r1', image: 'photo-1.jpg').copyWith(
+      dietMark: 'nonveg',
+      intro: RecipeIntro(
+        text: 'A comforting dal.',
+        tips: const ['Soak the dal first.'],
+        model: 'gemini / gemini-flash-latest',
+        promptVersion: 'intro-v1',
+        createdAt: _t('2026-03-04T00:00:00Z'),
+      ),
+    ),
+  );
   await e.db.saveRecipe(_recipe('r2', title: 'Poha', method: 'llm').copyWith(editedAt: _t('2026-03-02T00:00:00Z')));
   await e.db.saveRecipe(_recipe('r3', title: 'Old cake').copyWith(deletedAt: _t('2026-03-05T00:00:00Z')));
   await e.db.saveTranslation('r1', _hindi('2026-03-03T00:00:00Z'));
@@ -133,6 +144,7 @@ Future<void> _fill(_Env e) async {
         ),
       );
   await e.db.into(e.db.aisleOverrides).insert(AisleOverridesCompanion.insert(key: 'paneer', aisle: 'dairy'));
+  await e.db.setEmojiOverride('toor dal', '🟡');
 }
 
 /// Every table, setting and photo, as comparable JSON.
@@ -175,6 +187,9 @@ void main() {
       'app_theme': 'dark',
       'pantry_staples': ['salt', 'water'],
       'ai_provider': 'openRouter',
+      'accent_color': 'saffron',
+      'show_ingredient_emojis': false,
+      'auto_write_intros': true,
     });
     await _fill(e);
     final before = await _dump(e);
@@ -198,6 +213,11 @@ void main() {
     final r2 = await fresh.db.getRecipe('r2');
     expect(r2!.needsCheck, isFalse); // edited state survives
     expect((await fresh.db.getRecipe('r3'))!.deletedAt, isNotNull); // soft-deleted state survives
+    final r1 = (await fresh.db.getRecipe('r1'))!;
+    expect(r1.dietMark, 'nonveg');
+    expect(r1.intro!.tips, ['Soak the dal first.']);
+    expect(await fresh.db.watchEmojiOverrides().first, {'toor dal': '🟡'});
+    expect(fresh.prefs.getString('accent_color'), 'saffron');
   });
 
   test('replace all takes a safety backup first and drops photos nobody uses', () async {
@@ -309,7 +329,7 @@ void main() {
       final msg = await reject(_zip({'manifest.json': _manifest(99), 'recipes.json': []}));
       expect(msg, contains('newer version of SousBro'));
       expect(
-        await reject(_zip({'manifest.json': _manifest(4, formatVersion: 2), 'recipes.json': []})),
+        await reject(_zip({'manifest.json': _manifest(5, formatVersion: 3), 'recipes.json': []})),
         contains('newer version'),
       );
     });
@@ -387,6 +407,47 @@ void main() {
     expect(e.prefs.getString('app_theme'), 'amoled');
     // And a v1-era one (no translations either) still opens.
     expect(migrateBackupFiles({'recipes.json': []}, 1)['translations.json'], isEmpty);
+  });
+
+  test('a format-1 (schema 4) backup restores: no diet marks, intros or emoji choices', () async {
+    final r = recipeToBackupJson(_recipe('v4'))
+      ..remove('diet_mark')
+      ..remove('intro');
+    final f = File('${Directory.systemTemp.createTempSync().path}/v4.sousbro')
+      ..writeAsBytesSync(
+        _zip({
+          'manifest.json': _manifest(4),
+          'recipes.json': [r],
+          'translations.json': [],
+          'meal_plan.json': [],
+          'grocery.json': [],
+          'aisle_overrides.json': [
+            {'key': 'paneer', 'aisle': 'dairy'},
+          ],
+          'settings.json': {'app_theme': 'dark'},
+        }),
+      );
+    final e = await _env({});
+    final opened = await e.service.open(f);
+    expect(opened.manifest.formatVersion, 1);
+    expect(opened.counts.emojiOverrides, 0);
+    await e.service.restore(opened, RestoreMode.merge);
+    await opened.close();
+    final got = (await e.db.getRecipe('v4'))!;
+    expect(got.title, 'Dal');
+    expect(got.dietMark, isNull);
+    expect(got.intro, isNull);
+    expect(await e.db.watchEmojiOverrides().first, isEmpty);
+  });
+
+  test('a damaged intro or unknown diet mark is dropped, the recipe kept', () {
+    final j = recipeToBackupJson(_recipe('x'))
+      ..['diet_mark'] = 'pescatarian'
+      ..['intro'] = {'text': 42};
+    final r = recipeFromBackupJson(j);
+    expect(r.title, 'Dal');
+    expect(r.dietMark, isNull);
+    expect(r.intro, isNull);
   });
 
   group('automatic backups', () {

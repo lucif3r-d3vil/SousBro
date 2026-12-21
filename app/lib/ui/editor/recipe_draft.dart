@@ -83,6 +83,8 @@ class RecipeDraft {
       deletedAt: base.deletedAt,
       editedAt: now,
       imagePath: imagePath,
+      dietMark: base.dietMark,
+      intro: base.intro,
     );
   }
 

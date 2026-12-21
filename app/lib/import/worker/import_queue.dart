@@ -42,6 +42,13 @@ abstract interface class QueueHost {
   void idle();
 }
 
+/// Writes "About this dish" for a just-imported recipe, or returns null (off, or it failed).
+typedef AutoIntro = Future<RecipeIntro?> Function(
+  Recipe recipe,
+  CancelToken cancelToken,
+  void Function(String stage) onStage,
+);
+
 /// Runs imports one at a time, first in first out, each capped at [timeLimit]. Every import's
 /// status (queued, running, retrying, done, failed) is kept in the [inbox] for the Imports screen;
 /// shared imports are saved right away ([saveRecipe]), pasted ones wait there as drafts.
@@ -55,6 +62,7 @@ class ImportQueue {
     this.purgeClips,
     this.autoTranslate,
     this.saveTranslation,
+    this.autoIntro,
   });
 
   final ImportService service;
@@ -72,6 +80,10 @@ class ImportQueue {
 
   /// Stores a shared import's translation next to the saved recipe.
   final Future<void> Function(String recipeId, RecipeTranslation translation)? saveTranslation;
+
+  /// "Auto-write intros for new imports" (returns null when off). Runs after a successful
+  /// import; its failure never fails the import (the recipe just has no intro).
+  final AutoIntro? autoIntro;
 
   CancelToken? _translateToken;
 
@@ -218,6 +230,19 @@ class ImportQueue {
     }
   }
 
+  /// Auto-intro after a successful import (shares the translation's cancel token). Any error
+  /// means no intro, never a failed import.
+  Future<RecipeIntro?> _intro(Recipe recipe, void Function(String) stage) async {
+    final token = _translateToken = CancelToken();
+    try {
+      return await autoIntro!(recipe, token, stage);
+    } on Object {
+      return null;
+    } finally {
+      _translateToken = null;
+    }
+  }
+
   Future<InboxEntry?> _runOne(ImportJob job) async {
     _status(job, ImportStatus.running, 'Starting…');
     final run = service.start(job.url, source: job.source, importId: job.id);
@@ -244,6 +269,9 @@ class ImportQueue {
       }
       if (last case ImportSucceeded(:final recipe) when autoTranslate != null) {
         auto = await _translate(recipe, stage);
+      }
+      if (last case ImportSucceeded(:final recipe) when autoIntro != null && !_timedOut) {
+        if (await _intro(recipe, stage) case final intro?) last = ImportSucceeded(recipe.copyWith(intro: intro));
       }
     } finally {
       timer.cancel();

@@ -56,7 +56,13 @@ void main() {
   });
   tearDown(() => tmp.deleteSync(recursive: true));
 
-  ImportQueue queue(Map<String, Route> routes, {Future<void> Function(Recipe)? save, Duration? limit}) => ImportQueue(
+  ImportQueue queue(
+    Map<String, Route> routes, {
+    Future<void> Function(Recipe)? save,
+    Duration? limit,
+    AutoIntro? autoIntro,
+  }) => ImportQueue(
+    autoIntro: autoIntro,
     timeLimit: limit ?? importTimeLimit,
     service: ImportService(
       web: WebImporter(dio: fakeDio(FakeAdapter(routes))),
@@ -83,6 +89,28 @@ void main() {
     expect((b.ok, b.savedRecipeId), (true, null));
     expect(b.recipe!.title, saved.single.title, reason: 'pasted: a draft, saved only from review');
     expect(saved, hasLength(1));
+  });
+
+  test('auto-intro: a shared import is saved with its intro, a pasted draft keeps it; a failure is ignored', () async {
+    var calls = 0;
+    final q = queue(
+      {recipeUrl: html(fixture('greenbowl_fried_rice.html'))},
+      autoIntro: (recipe, token, stage) async {
+        stage('writing an intro');
+        if (++calls == 3) throw StateError('AI down');
+        return RecipeIntro(text: 'About ${recipe.title}.', promptVersion: 'intro-v1', createdAt: DateTime.utc(2026));
+      },
+    );
+    final idle = host.nextIdle;
+    q.enqueue(const ImportJob(id: 'a', url: recipeUrl, source: ImportSource.share));
+    q.enqueue(const ImportJob(id: 'b', url: recipeUrl, source: ImportSource.paste));
+    q.enqueue(const ImportJob(id: 'c', url: recipeUrl, source: ImportSource.share));
+    await idle;
+    expect(saved.first.intro!.text, startsWith('About '));
+    expect((await inbox.get('b'))!.recipe!.intro!.text, startsWith('About '), reason: 'kept in the inbox file');
+    final c = (await inbox.get('c'))!;
+    expect(c.ok, isTrue, reason: 'an intro failure never fails the import');
+    expect(saved.last.intro, isNull);
   });
 
   test('a failure lands in the inbox with Details: header and "AI calls:"', () async {
