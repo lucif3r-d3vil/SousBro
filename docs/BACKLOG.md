@@ -5,8 +5,6 @@ Not scheduled yet. Move an item into a phase (CLAUDE.md "Roadmap") when it's pic
 ## Next
 
 - **Image and text import:** share a photo or pasted text of a recipe (Phase 0).
-- **Include translations in export:** translations (`recipe_translations`, schema v3) are kept out
-  of the Recipe JSON export for now. Add them as an optional block, keeping the original as is.
 
 ## Later (Phase 1 and 2)
 

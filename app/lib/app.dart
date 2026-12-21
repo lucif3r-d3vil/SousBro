@@ -15,7 +15,10 @@ import 'ui/import_result_screen.dart';
 import 'ui/recipe_detail_screen.dart';
 import 'ui/recipes_list_screen.dart';
 import 'ui/imports_screen.dart';
+import 'ui/settings_backup.dart';
 import 'ui/settings_screen.dart';
+import 'ui/settings_updates.dart';
+import 'update/releases.dart';
 
 final _rootKey = GlobalKey<NavigatorState>();
 
@@ -62,7 +65,19 @@ final router = GoRouter(
                   builder: (_, state) => ImportResultScreen(importId: state.pathParameters['id']!),
                 ),
                 GoRoute(parentNavigatorKey: _rootKey, path: 'imports', builder: (_, _) => const ImportsScreen()),
-                GoRoute(parentNavigatorKey: _rootKey, path: 'settings', builder: (_, _) => const SettingsScreen()),
+                GoRoute(
+                  parentNavigatorKey: _rootKey,
+                  path: 'settings',
+                  builder: (_, _) => const SettingsScreen(),
+                  routes: [
+                    GoRoute(parentNavigatorKey: _rootKey, path: 'backup', builder: (_, _) => const BackupScreen()),
+                    GoRoute(
+                      parentNavigatorKey: _rootKey,
+                      path: 'updates',
+                      builder: (_, state) => UpdatesScreen(release: state.extra as Release?),
+                    ),
+                  ],
+                ),
               ],
             ),
           ],

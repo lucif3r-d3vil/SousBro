@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../import/llm/client.dart';
 import '../import/llm/model_catalog.dart';
 import '../providers.dart';
 import 'settings_appearance.dart';
+import 'settings_backup.dart';
 import 'settings_fallbacks.dart';
 import 'settings_ocr.dart';
 import 'settings_translate.dart';
@@ -283,6 +285,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             label: const Text('Open app settings'),
           ),
           const Divider(height: 48),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.backup_outlined),
+            title: const Text('Backup & restore'),
+            subtitle: const LastBackupText(),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push('/settings/backup'),
+          ),
+          if (ref.watch(updaterProvider) != null)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.system_update_outlined),
+              title: const Text('App updates'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => context.push('/settings/updates'),
+            ),
           ListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Open-source licenses'),

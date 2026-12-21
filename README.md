@@ -67,6 +67,11 @@ Instagram, and SousBro turns it into a clean, structured recipe that lives on yo
 - **Grocery list** from this week's plan, a date range or chosen recipes. Items are merged and grouped
   by aisle (Hindi and Marathi names included, such as jeera, haldi and kothimbir), pantry staples are
   left out, and the list can be shared as plain text, for example to WhatsApp.
+- **Backup and restore:** one `.sousbro` file with recipes, translations, meal plan, grocery list,
+  settings and photos (never your API key). Save it anywhere or share it, restore with Merge or
+  Replace all, and optionally back up daily or weekly to a folder you pick.
+- **In-app updates** from GitHub Releases, checked against their SHA-256 and signing key. Android
+  always asks before installing.
 - **A "check this import" hint** on anything the AI read, so you know to double-check it.
 - **Honest failures.** Login walls, paywalls, private or age-restricted videos and bot checks are
   reported as such. SousBro never tries to get around them.
@@ -130,6 +135,10 @@ adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
 | Your AI providers (e.g. Google for Gemini; fallbacks only if you stored their keys) | The page's text, or a video's title and caption, plus a short clip, its audio or YouTube link (Gemini), or on-device OCR text. A recipe's text when you translate it. Your API key, to that provider only | Only when an import or translation needs AI |
 | GitHub (`api.github.com`, `github.com`) | An update check and download for yt-dlp | Once a week when you import a video (can be turned off), or when you tap **Update video engine** |
 | GitHub (`github.com/tesseract-ocr`, `raw.githubusercontent.com`) | A download of the OCR language data, checked against pinned checksums | Once, only after you agree |
+| GitHub (`api.github.com`, `github.com`, GitHub's release download hosts) | A check for a newer SousBro, and its download when you choose to install it | At most once a day when the app opens (can be turned off), or when you tap **Check now** |
+
+Backups go only where you save or share them (Downloads, Drive, a folder you pick), and never
+include your API key.
 
 **What never leaves your phone:** your recipe collection and your API key (kept in Android's
 encrypted storage, never in logs or exports). There are no analytics, no crash reporting, no ads and
@@ -138,7 +147,6 @@ no SousBro servers.
 ## Roadmap
 
 - Cookbooks and tags
-- Backup and export of your recipes (they live only on your phone for now)
 - Image and text import
 - Household sharing and a home-screen widget
 
