@@ -70,7 +70,9 @@ void main() {
     test('proxies say what they were matched to', () {
       expect(food('jaggery').matchLabel, '≈ jaggery (matched to: sugars, brown)');
       expect(food('onion').matchLabel, 'onion (matched to: onions, raw)');
-      expect(food('paneer').source, 'fn');
+      expect(food('paneer').matchLabel, '≈ paneer (matched to: queso fresco)');
+      expect(food('paneer').per100g.carbs, lessThan(5), reason: 'paneer is a fresh cheese, nearly carb-free');
+      expect(food('dal').source, 'fn');
     });
   });
 
@@ -163,6 +165,47 @@ void main() {
       expect(e.considered, 1);
       expect(e.counted, 1);
       expect(e.coverageLabel, 'Estimate · based on 1 of 1 ingredients');
+    });
+  });
+
+  group('not eaten', () {
+    test('tea leaves are strained out: 0 g, listed, left out of the coverage', () {
+      final e = NutritionResolver(table, const {}).estimate(
+        recipe(['2 cups milk', '2 tsp chai patti', '1 tbsp tea leaves', '2 tsp sugar']),
+      );
+      expect(e.lines.map((l) => l.status), [
+        LineStatus.counted,
+        LineStatus.removed,
+        LineStatus.removed,
+        LineStatus.counted,
+      ]);
+      expect(e.lines[1].macros, Macros.zero);
+      expect(e.coverageLabel, 'Estimate · based on 2 of 2 ingredients');
+      expect(e.skipped.map((l) => l.ingredient.raw), ['2 tsp chai patti', '1 tbsp tea leaves']);
+    });
+
+    test('whole spices are taken out only when the line says "whole"', () {
+      final e = NutritionResolver(table, const {}).estimate(
+        recipe([
+          '2 whole bay leaves',
+          '1 cinnamon stick (whole)',
+          '2 whole star anise',
+          '4 whole cloves',
+          '1 tsp cinnamon powder',
+          '2 bay leaves',
+          '1 cup basmati rice',
+        ]),
+      );
+      expect(e.lines.map((l) => l.status), [
+        LineStatus.removed,
+        LineStatus.removed,
+        LineStatus.removed,
+        LineStatus.removed,
+        LineStatus.counted,
+        LineStatus.counted,
+        LineStatus.counted,
+      ]);
+      expect(e.considered, 3);
     });
   });
 

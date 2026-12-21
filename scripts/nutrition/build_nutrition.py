@@ -97,8 +97,8 @@ def read_foods_txt(path):
         tag, fdc = src.lstrip('~').split(':')
         overrides = {}
         for o in filter(None, (x.strip() for x in over.split(','))):
-            k, v = o.split('=')
-            overrides[k.strip()] = float(v)
+            k, v = (x.strip() for x in o.split('=', 1))
+            overrides[k] = v if k in ('label', 'removed') else float(v)
         foods.append({'name': name, 'tag': tag, 'fdc': fdc, 'desc': desc, 'proxy': proxy,
                       'syn': [s.strip() for s in syn.split(',') if s.strip()], 'over': overrides,
                       'line': n})
@@ -203,6 +203,10 @@ def build(cache):
         portions = [(a, t, g) for _, a, t, g in sorted(d['portions'], key=lambda p: p[0])]
         density, pieces = classify(portions)
         over = dict(f['over'])
+        label = over.pop('label', None)
+        removed = over.pop('removed', None)
+        if removed not in (None, 'always', 'whole'):
+            errors.append(f"line {f['line']}: removed must be always or whole")
         density = over.pop('ml', density)
         pieces.update(over)
         food = {
@@ -216,6 +220,10 @@ def build(cache):
         }
         if f['proxy']:
             food['proxy'] = True
+        if label:
+            food['label'] = label
+        if removed:
+            food['removed'] = removed
         if density:
             food['ml'] = round(density, 3)
         if pieces:

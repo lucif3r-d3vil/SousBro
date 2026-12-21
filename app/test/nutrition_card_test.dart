@@ -57,7 +57,7 @@ void main() {
 
     await tester.tap(find.text('Estimate · based on 2 of 3 ingredients'));
     await tester.pumpAndSettle();
-    expect(find.text('paneer (matched to: cheese, paneer)'), findsOneWidget);
+    expect(find.text('≈ paneer (matched to: queso fresco)'), findsOneWidget);
     expect(find.text('No match: not counted'), findsOneWidget);
     expect(find.text('No amount (to taste): not counted'), findsOneWidget);
   });

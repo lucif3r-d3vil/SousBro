@@ -360,6 +360,7 @@ class _LineRow extends ConsumerWidget {
       LineStatus.counted => (line.food!.matchLabel, '${formatGrams(line.grams)} · ${formatKcal(line.macros.kcal)} kcal'),
       LineStatus.negligible => ('A pinch: too little to count', ''),
       LineStatus.toTaste => ('No amount (to taste): not counted', ''),
+      LineStatus.removed => ('Strained or taken out before eating: not counted', ''),
       LineStatus.unmatched => ('No match: not counted', ''),
       LineStatus.noAmount => ("${line.food!.matchLabel}. Couldn't weigh this amount: not counted", ''),
     };

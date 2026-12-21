@@ -63,6 +63,8 @@ class Food {
     required this.per100g,
     this.gramsPerMl,
     this.pieces = const {},
+    this.label,
+    this.removed,
   });
 
   /// Stable id ("green-chilli"): what mappings store and what the AI picks.
@@ -85,8 +87,15 @@ class Food {
   /// Grams per piece by size or kind: piece, small, medium, large, clove, slice, stick, inch …
   final Map<String, double> pieces;
 
+  /// Short text for "matched to" when the USDA description reads badly ("queso fresco").
+  final String? label;
+
+  /// Not eaten: "always" (strained out, like tea leaves) or "whole" (whole spices taken out
+  /// before eating, only when the line says "whole").
+  final String? removed;
+
   /// "≈ paneer (matched to: cheese, paneer)" for proxies; "onion (matched to: onions, raw)".
-  String get matchLabel => '${proxy ? '≈ ' : ''}$name (matched to: ${description.toLowerCase()})';
+  String get matchLabel => '${proxy ? '≈ ' : ''}$name (matched to: ${label ?? description.toLowerCase()})';
 
   static Food fromJson(Map<String, Object?> j) {
     final v = (j['per100'] as List).map((e) => (e as num?)?.toDouble() ?? 0).toList();
@@ -100,6 +109,8 @@ class Food {
       proxy: j['proxy'] == true,
       per100g: Macros(kcal: v[0], protein: v[1], carbs: v[2], fat: v[3], fibre: v[4]),
       gramsPerMl: (j['ml'] as num?)?.toDouble(),
+      label: j['label'] as String?,
+      removed: j['removed'] as String?,
       pieces: {for (final e in ((j['pc'] as Map?) ?? const {}).entries) e.key as String: (e.value as num).toDouble()},
     );
   }

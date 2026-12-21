@@ -57,6 +57,10 @@ enum LineStatus {
   /// "Salt, to taste", "oil for frying": left out of the coverage, listed.
   toTaste,
 
+  /// Strained out or taken out before eating (tea leaves, whole spices): 0 g, listed, left out
+  /// of the coverage.
+  removed,
+
   /// No food matches the name.
   unmatched,
 
@@ -74,7 +78,8 @@ class LineEstimate {
   final Macros macros;
 
   /// Counts towards the coverage's "of N".
-  bool get inCoverage => status != LineStatus.negligible && status != LineStatus.toTaste;
+  bool get inCoverage =>
+      status != LineStatus.negligible && status != LineStatus.toTaste && status != LineStatus.removed;
 }
 
 class RecipeEstimate {
@@ -170,11 +175,21 @@ LineEstimate estimateLine(Ingredient i, Food? food, {double factor = 1}) {
   if (isToTaste(i) || (i.quantity == null && _usePhrase.hasMatch('${i.raw} ${i.note ?? ''}'))) return LineEstimate(i, LineStatus.toTaste, food: food);
   if (i.unit != null && negligibleUnits.contains(i.unit)) return LineEstimate(i, LineStatus.negligible, food: food);
   if (food == null) return LineEstimate(i, LineStatus.unmatched);
+  if (isRemoved(i, food)) return LineEstimate(i, LineStatus.removed, food: food);
   final grams = gramsOf(i, food);
   if (grams == null) return LineEstimate(i, LineStatus.noAmount, food: food);
   final g = grams * factor;
   return LineEstimate(i, LineStatus.counted, food: food, grams: g, macros: food.per100g * (g / 100));
 }
+
+final _whole = RegExp(r'\bwhole\b', caseSensitive: false);
+
+/// Whether [i] of [food] is not eaten: tea leaves always, whole spices when the line says "whole".
+bool isRemoved(Ingredient i, Food food) => switch (food.removed) {
+  'always' => true,
+  'whole' => _whole.hasMatch('${i.raw} ${i.item} ${i.note ?? ''}'),
+  _ => false,
+};
 
 /// Share of energy from protein, carbohydrate and fat (4/4/9 kcal per gram), each 0..1; all
 /// zero when there is no energy.
