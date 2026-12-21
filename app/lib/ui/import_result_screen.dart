@@ -22,8 +22,11 @@ import 'editor/recipe_editor_screen.dart';
 ///
 /// The inbox entry is removed once the user is done with it.
 class ImportResultScreen extends ConsumerStatefulWidget {
-  const ImportResultScreen({super.key, required this.importId});
+  const ImportResultScreen({super.key, required this.importId, this.openSaveTo = false});
   final String importId;
+
+  /// From the "Save to…" notification action: open the cookbook picker in the editor.
+  final bool openSaveTo;
 
   @override
   ConsumerState<ImportResultScreen> createState() => _ImportResultScreenState();
@@ -37,7 +40,7 @@ class _ImportResultScreenState extends ConsumerState<ImportResultScreen> {
     final e = await ref.read(importInboxProvider).get(widget.importId);
     if (e != null && e.ok && e.savedRecipeId != null) {
       // Saved (share flow): it stays on the Imports screen for a day; open the editor on the recipe.
-      if (mounted) context.pushReplacement('/recipe/${e.savedRecipeId}/edit');
+      if (mounted) context.pushReplacement('/recipe/${e.savedRecipeId}/edit${widget.openSaveTo ? '?saveTo=1' : ''}');
       unawaited(_matchNutrition(e.savedRecipeId!));
     }
     return e;

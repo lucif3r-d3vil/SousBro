@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../cookbooks/cookbook_providers.dart';
 import '../backup/auto_backup.dart';
 import '../backup/backup_format.dart';
 import '../backup/backup_service.dart';
@@ -122,6 +123,7 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
       if (mode == RestoreMode.replaceAll && !await _confirmReplace()) return;
       final r = await _service.restore(opened, mode);
       ref.invalidate(appThemeProvider);
+      ref.invalidate(hiddenSmartProvider);
       final db = ref.read(databaseProvider);
       db.markTablesUpdated(db.allTables);
       if (mounted) {
@@ -146,13 +148,14 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
       ('Meal plan entries', c.planEntries),
       ('Grocery items', c.groceryItems),
       ('Aisle choices', c.aisleOverrides),
+      ('Cookbooks', c.cookbooks),
       ('Photos', c.photos),
       ('Settings', c.settings),
     ];
     return showDialog<RestoreMode>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Restore this backup?'),
+        title: Text(b.isCookbook ? 'Import this cookbook?' : 'Restore this backup?'),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -172,8 +175,11 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
                 ),
               const SizedBox(height: 12),
               Text(
-                'Merge keeps what is on this phone and adds the backup; for a recipe on both, the newer '
-                'edit wins. Replace all makes this phone match the backup.',
+                b.isCookbook
+                    ? 'A shared cookbook is only ever merged in: your recipes and settings stay; for a '
+                          'recipe on both, the newer edit wins.'
+                    : 'Merge keeps what is on this phone and adds the backup; for a recipe on both, the newer '
+                          'edit wins. Replace all makes this phone match the backup.',
                 style: Theme.of(ctx).textTheme.bodySmall,
               ),
             ],
@@ -181,7 +187,8 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(ctx, RestoreMode.replaceAll), child: const Text('Replace all')),
+          if (!b.isCookbook)
+            TextButton(onPressed: () => Navigator.pop(ctx, RestoreMode.replaceAll), child: const Text('Replace all')),
           FilledButton(onPressed: () => Navigator.pop(ctx, RestoreMode.merge), child: const Text('Merge')),
         ],
       ),

@@ -1,6 +1,7 @@
 package dev.sousbro.app
 
 import android.content.Context
+import android.content.Intent
 import android.content.res.Resources
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
@@ -12,7 +13,13 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         applyWindowBackground()
+        // A .sousbro file opened from another app becomes a deep link to its preview screen.
+        if (savedInstanceState == null) OpenedFiles.takeOver(this, intent)?.let { intent = it }
         super.onCreate(savedInstanceState)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(OpenedFiles.takeOver(this, intent) ?: intent)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -24,6 +31,7 @@ class MainActivity : FlutterActivity() {
         FilesBridge.register(flutterEngine, this)
         AppInfo.register(flutterEngine, this)
         UpdateBridge.register(flutterEngine, this)
+        OpenedFiles.register(flutterEngine, this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "sousbro/theme").setMethodCallHandler { call, result ->
             if (call.method == "apply") {
                 val mode = call.argument<String>("mode") ?: "system"

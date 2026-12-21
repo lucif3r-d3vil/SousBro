@@ -7,8 +7,11 @@ import 'recipe_editor_screen.dart';
 /// `/recipe/<id>/edit`: loads a saved recipe into the editor (from the detail screen, or the
 /// share sheet's Review button). Discard leaves the saved recipe as it was.
 class EditRecipeRoute extends ConsumerWidget {
-  const EditRecipeRoute({super.key, required this.recipeId});
+  const EditRecipeRoute({super.key, required this.recipeId, this.openSaveTo = false});
   final String recipeId;
+
+  /// Open the "Save to…" picker right away (the share notification's action).
+  final bool openSaveTo;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -26,7 +29,7 @@ class EditRecipeRoute extends ConsumerWidget {
                   body: const Center(child: Text('This recipe is no longer on this device.')),
                 )
               // Keyed by version so a reload after Save doesn't keep a stale draft.
-              : RecipeEditorScreen(key: ValueKey(r.updatedAt), recipe: r, isNew: false),
+              : RecipeEditorScreen(key: ValueKey(r.updatedAt), recipe: r, isNew: false, openSaveTo: openSaveTo),
         );
   }
 }

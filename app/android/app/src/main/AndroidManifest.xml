@@ -44,6 +44,36 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:scheme="sousbro" android:host="open"/>
             </intent-filter>
+            <!-- A shared cookbook (.sousbro) opened or sent from another app. Chat and file apps
+                 send it as a zip or octet-stream, so those types are matched too; the preview
+                 screen checks the file before anything is imported. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content"/>
+                <data android:mimeType="application/zip"/>
+                <data android:mimeType="application/x-zip-compressed"/>
+                <data android:mimeType="application/octet-stream"/>
+                <data android:mimeType="application/vnd.sousbro"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content"/>
+                <data android:host="*"/>
+                <data android:mimeType="*/*"/>
+                <data android:pathPattern=".*\\.sousbro"/>
+                <data android:pathPattern=".*\\..*\\.sousbro"/>
+                <data android:pathPattern=".*\\..*\\..*\\.sousbro"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/zip"/>
+                <data android:mimeType="application/x-zip-compressed"/>
+                <data android:mimeType="application/octet-stream"/>
+                <data android:mimeType="application/vnd.sousbro"/>
+            </intent-filter>
         </activity>
         <service
             android:name=".ImportForegroundService"

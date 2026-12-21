@@ -147,6 +147,12 @@ Future<void> _fill(_Env e) async {
   await e.db.setEmojiOverride('toor dal', '🟡');
   await e.db.setNutritionMatch('toor dal', 'toor-dal', source: 'user', now: _t('2026-03-01T00:00:00Z'));
   await e.db.setNutritionMatch('kokum', null, source: 'ai', now: _t('2026-03-02T00:00:00Z'));
+  await File('${e.images.path}/cover-1.jpg').writeAsBytes(List.generate(500, (i) => i % 7));
+  await e.db.setFavourite('r2', true);
+  await e.db.createCookbook(id: 'cb1', name: 'Weeknights', emoji: '🍲', now: _t('2026-03-06T00:00:00Z'));
+  await e.db.updateCookbook('cb1', coverPath: const Value('cover-1.jpg'));
+  await e.db.createCookbook(id: 'cb2', name: 'Party', now: _t('2026-03-06T00:00:00Z'));
+  await e.db.addToCookbooks(['r1', 'r2'], ['cb1'], now: _t('2026-03-07T00:00:00Z'));
 }
 
 /// Every table, setting and photo, as comparable JSON.
@@ -202,7 +208,7 @@ void main() {
     expect(file.path, endsWith('SousBro-backup-2026-03-09.sousbro'));
     expect(counts.recipes, 2);
     expect(counts.deletedRecipes, 1);
-    expect(counts.photos, 1);
+    expect(counts.photos, 2); // a recipe photo and a cookbook cover
     expect(e.service.lastBackupAt, isNotNull);
 
     // Wipe: a fresh DB, no photos, no settings.
@@ -227,6 +233,13 @@ void main() {
     expect(matches['kokum']!.foodId, isNull);
     expect(opened.counts.nutritionMatches, 2);
     expect(fresh.prefs.getBool('show_nutrition'), isFalse);
+    expect(opened.counts.cookbooks, 2);
+    expect((await fresh.db.getRecipe('r2'))!.favourite, isTrue);
+    final books = await fresh.db.watchCookbooks().first;
+    expect(
+      [for (final b in books) (b.name, b.count, b.coverPath)],
+      [('Weeknights', 2, 'cover-1.jpg'), ('Party', 0, null)],
+    );
   });
 
   test('replace all takes a safety backup first and drops photos nobody uses', () async {
@@ -504,7 +517,9 @@ void main() {
       id: 'ai1',
       title: 'Bro palak paneer',
       ingredientGroups: const [
-        IngredientGroup(items: [Ingredient(raw: '200 g paneer', quantity: 200, unit: 'g', item: 'paneer')]),
+        IngredientGroup(
+          items: [Ingredient(raw: '200 g paneer', quantity: 200, unit: 'g', item: 'paneer')],
+        ),
       ],
       steps: const [RecipeStep(text: 'Cook.')],
       sourcePlatform: 'sousbro-ai',
@@ -517,7 +532,7 @@ void main() {
     await e.service.exportTo(file);
     final fresh = await _env({});
     final opened = await fresh.service.open(file);
-    expect(opened.manifest.formatVersion, 4);
+    expect(opened.manifest.formatVersion, backupFormatVersion);
     await fresh.service.restore(opened, RestoreMode.replaceAll);
     await opened.close();
     final back = (await fresh.db.getRecipe('ai1'))!;
@@ -577,6 +592,200 @@ void main() {
       expect(backupIsStale(null, now), isTrue);
       expect(backupIsStale(_t('2026-03-07T00:00:00Z'), now), isFalse);
       expect(backupIsStale(_t('2026-03-05T23:00:00Z'), now), isTrue);
+    });
+  });
+
+  group('shared cookbooks', () {
+    Future<File> shareFrom(_Env src, String id) async {
+      final f = File('${src.dir.path}/share/SousBro-cookbook.sousbro');
+      await src.service.exportCookbook(id, f);
+      return f;
+    }
+
+    test('a cookbook file holds only that cookbook, its live recipes and their photos', () async {
+      final src = await _env({'app_theme': 'dark', 'ai_provider': 'openRouter'});
+      await _fill(src);
+      await src.db.addToCookbooks(['r3'], ['cb1']); // soft-deleted: never shared
+      final f = await shareFrom(src, 'cb1');
+      final archive = ZipDecoder().decodeBytes(f.readAsBytesSync());
+      final names = {for (final a in archive) a.name};
+      expect(
+        names,
+        containsAll(['manifest.json', 'recipes.json', 'cookbooks.json', 'images/photo-1.jpg', 'images/cover-1.jpg']),
+      );
+      final manifest = jsonDecode(utf8.decode(archive.findFile('manifest.json')!.readBytes()!)) as Map;
+      expect(manifest['kind'], 'cookbook');
+      final recipes = jsonDecode(utf8.decode(archive.findFile('recipes.json')!.readBytes()!)) as List;
+      expect([for (final r in recipes) r['id']], ['r1', 'r2']);
+      expect(recipes.every((r) => r['favourite'] == false), isTrue, reason: "the sender's hearts stay theirs");
+      final settings = jsonDecode(utf8.decode(archive.findFile('settings.json')!.readBytes()!)) as Map;
+      expect(settings, isEmpty);
+      for (final empty in ['meal_plan.json', 'grocery.json', 'translations.json', 'nutrition_matches.json']) {
+        expect(jsonDecode(utf8.decode(archive.findFile(empty)!.readBytes()!)), isEmpty, reason: empty);
+      }
+    });
+
+    test('importing merges: recipes and cookbook added, nothing else touched, my hearts kept', () async {
+      final src = await _env({});
+      await _fill(src);
+      final f = await shareFrom(src, 'cb1');
+
+      final dst = await _env({'app_theme': 'light'});
+      // The friend already has r2 (older copy, hearted) and a cookbook of their own.
+      await dst.db.saveRecipe(_recipe('r2', title: 'My old Poha', updated: '2026-01-01T00:00:00Z'));
+      await dst.db.setFavourite('r2', true);
+      await dst.db.saveRecipe((await dst.db.getRecipe('r2'))!.copyWith(updatedAt: _t('2026-01-01T00:00:00Z')));
+      await dst.db.createCookbook(id: 'mine', name: 'Mine');
+      await dst.db
+          .into(dst.db.mealPlanEntries)
+          .insert(
+            MealPlanEntriesCompanion.insert(
+              id: 'keep',
+              day: '2026-03-09',
+              slot: 'lunch',
+              position: 0,
+              createdAt: _t('2026-03-01T00:00:00Z'),
+            ),
+          );
+
+      final opened = await dst.service.open(f);
+      expect(opened.isCookbook, isTrue);
+      expect((opened.cookbook!.name, opened.counts.recipes, opened.counts.photos), ('Weeknights', 2, 2));
+      // Even "Replace all" can't wipe the phone with a cookbook file.
+      final r = await dst.service.restore(opened, RestoreMode.replaceAll);
+      await opened.close();
+
+      expect((r.added, r.updated, r.kept, r.safetyBackup), (1, 1, 0, null));
+      expect((await dst.db.getRecipe('r2'))!.title, 'Poha');
+      expect((await dst.db.getRecipe('r2'))!.favourite, isTrue, reason: 'my heart stays');
+      expect((await dst.db.getRecipe('r1'))!.favourite, isFalse);
+      final books = await dst.db.watchCookbooks().first;
+      expect([for (final b in books) (b.name, b.position, b.count)], [('Mine', 0, 0), ('Weeknights', 1, 2)]);
+      expect(File('${dst.images.path}/cover-1.jpg').existsSync(), isTrue);
+      expect(File('${dst.images.path}/photo-1.jpg').existsSync(), isTrue);
+      expect(await dst.db.select(dst.db.mealPlanEntries).get(), hasLength(1));
+      expect(dst.prefs.getString('app_theme'), 'light');
+
+      // Importing the same file again changes nothing.
+      final again = await dst.service.open(f);
+      final r2 = await dst.service.restore(again, RestoreMode.merge);
+      await again.close();
+      expect((r2.added, r2.updated, r2.kept), (0, 0, 2));
+      expect(await dst.db.watchCookbooks().first, hasLength(2));
+    });
+
+    test('a full backup is not a cookbook (the open-file screen refuses it)', () async {
+      final src = await _env({});
+      await _fill(src);
+      final f = File('${src.dir.path}/full.sousbro');
+      await src.service.exportTo(f);
+      final opened = await src.service.open(f);
+      expect((opened.isCookbook, opened.cookbook), (false, null));
+      await opened.close();
+    });
+
+    test('hostile cookbook files are refused or cleaned', () async {
+      final e = await _env({});
+      final book = {
+        'id': 'cb',
+        'name': 'Evil',
+        'emoji': 'x' * 40,
+        'cover_path': '../../shared_prefs/evil.xml',
+        'position': 0,
+        'created_at': '2026-01-01T00:00:00.000Z',
+        'updated_at': '2026-01-01T00:00:00.000Z',
+      };
+      Future<OpenedBackup> open(Map<String, Object?> files) {
+        final f = File('${Directory.systemTemp.createTempSync().path}/c.sousbro')..writeAsBytesSync(_zip(files));
+        return e.service.open(f);
+      }
+
+      final manifest = {..._manifest(7, formatVersion: 5), 'kind': 'cookbook'};
+      // Two cookbooks in a cookbook file, an unknown kind, a cookbook kind in an old format.
+      for (final files in [
+        {
+          'manifest.json': manifest,
+          'recipes.json': [],
+          'cookbooks.json': [
+            book,
+            {...book, 'id': 'cb2'},
+          ],
+        },
+        {
+          'manifest.json': {...manifest, 'kind': 'everything'},
+          'recipes.json': [],
+          'cookbooks.json': [book],
+        },
+        {
+          'manifest.json': {..._manifest(6, formatVersion: 4), 'kind': 'cookbook'},
+          'recipes.json': [],
+        },
+        {
+          'manifest.json': manifest,
+          'recipes.json': [],
+          'cookbooks.json': [
+            {...book, 'name': '  '},
+          ],
+        },
+      ]) {
+        await expectLater(open(files), throwsA(isA<BackupException>()));
+      }
+
+      // Bad cover path and emoji are dropped; links to recipes not in the cookbook, settings and
+      // other data are ignored.
+      final opened = await open({
+        'manifest.json': manifest,
+        'recipes.json': [recipeToBackupJson(_recipe('in')), recipeToBackupJson(_recipe('stowaway'))],
+        'cookbooks.json': [book],
+        'cookbook_recipes.json': [
+          {'cookbook_id': 'cb', 'recipe_id': 'in', 'added_at': '2026-01-02T00:00:00.000Z'},
+          {'cookbook_id': 'cb', 'recipe_id': 'nowhere', 'added_at': '2026-01-02T00:00:00.000Z'},
+        ],
+        'settings.json': {'app_theme': 'dark', 'ai_custom_base_url': 'https://x.example'},
+        'grocery.json': [
+          {
+            'id': 'g',
+            'name': 'x',
+            'key': 'x',
+            'aisle': 'a',
+            'checked': false,
+            'manual': true,
+            'position': 0,
+            'created_at': '2026-01-01T00:00:00.000Z',
+          },
+        ],
+        '../evil.txt': [1, 2, 3],
+      });
+      expect(opened.cookbook!.coverPath, isNull);
+      expect(opened.cookbook!.emoji, isNull);
+      expect(opened.content.recipes.map((r) => r.id), ['in']);
+      expect(opened.content.settings, isEmpty);
+      expect(opened.content.groceryItems, isEmpty);
+      await e.service.restore(opened, RestoreMode.merge);
+      await opened.close();
+      expect(await e.db.getRecipe('stowaway'), isNull);
+      expect(await e.db.select(e.db.groceryItems).get(), isEmpty);
+      expect(e.prefs.getString('app_theme'), isNull);
+    });
+
+    test('a format-4 (schema 6) backup restores: no cookbooks, no hearts', () async {
+      final f = File('${Directory.systemTemp.createTempSync().path}/v6.sousbro')
+        ..writeAsBytesSync(
+          _zip({
+            'manifest.json': _manifest(6, formatVersion: 4),
+            'recipes.json': [recipeToBackupJson(_recipe('old'))..remove('favourite')],
+            'settings.json': {
+              'hidden_smart_cookbooks': ['smart:veg'],
+            }, // unknown then, still allowlisted now
+          }),
+        );
+      final e = await _env({});
+      final opened = await e.service.open(f);
+      expect((opened.isCookbook, opened.counts.cookbooks), (false, 0));
+      await e.service.restore(opened, RestoreMode.merge);
+      await opened.close();
+      expect((await e.db.getRecipe('old'))!.favourite, isFalse);
+      expect(await e.db.watchCookbooks().first, isEmpty);
     });
   });
 }

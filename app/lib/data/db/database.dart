@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
+import '../cookbook.dart';
 import '../recipe.dart';
 import '../translation.dart';
 
@@ -43,6 +44,8 @@ class Recipes extends Table {
   // v5: app-only. The user's veg/non-veg choice (null: inferred) and "About this dish" (JSON).
   TextColumn get dietMark => text().nullable()();
   TextColumn get intro => text().nullable()();
+  // v7: app-only. The user's heart (the Favourites cookbook).
+  BoolColumn get favourite => boolean().withDefault(const Constant(false))();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -165,6 +168,33 @@ class NutritionMatches extends Table {
   Set<Column> get primaryKey => {key};
 }
 
+/// v7: a cookbook (the user's collection). Deleting one never deletes its recipes.
+@DataClassName('CookbookRow')
+class Cookbooks extends Table {
+  TextColumn get id => text()();
+  TextColumn get name => text()();
+  TextColumn get emoji => text().nullable()();
+  TextColumn get coverPath => text().nullable()(); // a picked photo (image store); null: automatic
+  IntColumn get position => integer()();
+  DateTimeColumn get createdAt => dateTime()();
+  DateTimeColumn get updatedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// v7: which recipes are in which cookbooks. A recipe can be in several.
+@DataClassName('CookbookRecipeRow')
+@TableIndex(name: 'cookbook_recipes_recipe', columns: {#recipeId})
+class CookbookRecipes extends Table {
+  TextColumn get cookbookId => text().references(Cookbooks, #id, onDelete: KeyAction.cascade)();
+  TextColumn get recipeId => text().references(Recipes, #id, onDelete: KeyAction.cascade)();
+  DateTimeColumn get addedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {cookbookId, recipeId};
+}
+
 @DriftDatabase(
   tables: [
     Recipes,
@@ -177,6 +207,8 @@ class NutritionMatches extends Table {
     AisleOverrides,
     EmojiOverrides,
     NutritionMatches,
+    Cookbooks,
+    CookbookRecipes,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -189,7 +221,7 @@ class AppDatabase extends _$AppDatabase {
       driftDatabase(name: 'sousbro', native: const DriftNativeOptions(shareAcrossIsolates: true));
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -219,6 +251,12 @@ class AppDatabase extends _$AppDatabase {
         await m.createTable(emojiOverrides);
       }
       if (from < 6) await m.createTable(nutritionMatches);
+      if (from < 7) {
+        await m.addColumn(recipes, recipes.favourite);
+        await m.createTable(cookbooks);
+        await m.createTable(cookbookRecipes);
+        await m.createIndex(cookbookRecipesRecipe);
+      }
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA busy_timeout = 5000');
@@ -261,6 +299,7 @@ class AppDatabase extends _$AppDatabase {
         imagePath: Value(r.imagePath),
         dietMark: Value(r.dietMark),
         intro: Value(r.intro == null ? null : jsonEncode(r.intro!.toJson())),
+        favourite: Value(r.favourite),
       ),
     );
     // Children are replaced wholesale (ingredients go with their groups via cascade).
@@ -360,25 +399,31 @@ class AppDatabase extends _$AppDatabase {
       );
 
   /// Live list of recipes, newest first. A non-empty [query] searches titles and ingredients.
-  Stream<List<RecipeSummary>> watchRecipes({String query = ''}) {
+  /// With [cookbookId], only that cookbook's recipes (each with the time it was added).
+  Stream<List<RecipeSummary>> watchRecipes({String query = '', String? cookbookId}) {
     final match = ftsQuery(query);
-    const cols =
+    final inBook = cookbookId == null ? '' : 'JOIN cookbook_recipes cr ON cr.recipe_id = r.id AND cr.cookbook_id = ? ';
+    final cols =
         'r.id, r.title, r.image_url, r.image_path, r.source_author, r.source_platform, r.source_url, '
         'r.servings, COALESCE(r.total_min, CASE WHEN r.prep_min IS NULL AND r.cook_min IS NULL THEN NULL '
         'ELSE IFNULL(r.prep_min, 0) + IFNULL(r.cook_min, 0) END) AS time_min, r.cuisine, r.diet_mark, '
+        'r.extraction_method, r.favourite, r.created_at, ${cookbookId == null ? 'NULL' : 'cr.added_at'} AS added_at, '
         '(SELECT group_concat(item, char(10)) FROM (SELECT i.item FROM ingredients i '
         'JOIN ingredient_groups g ON g.id = i.group_id WHERE g.recipe_id = r.id '
         'ORDER BY g.position, i.position)) AS items';
     final sql = match == null
-        ? 'SELECT $cols FROM recipes r WHERE r.deleted_at IS NULL ORDER BY r.created_at DESC'
+        ? 'SELECT $cols FROM recipes r $inBook WHERE r.deleted_at IS NULL ORDER BY r.created_at DESC'
         // A recipe has one search row per language: keep its best match once.
         : 'SELECT $cols FROM (SELECT recipe_id, MIN(rank) AS best FROM recipe_search '
-              'WHERE recipe_search MATCH ? GROUP BY recipe_id) s JOIN recipes r ON r.id = s.recipe_id '
+              'WHERE recipe_search MATCH ? GROUP BY recipe_id) s JOIN recipes r ON r.id = s.recipe_id $inBook'
               'WHERE r.deleted_at IS NULL ORDER BY s.best';
     return customSelect(
       sql,
-      variables: [if (match != null) Variable.withString(match)],
-      readsFrom: {recipes, recipeTranslations, ingredients, ingredientGroups},
+      variables: [
+        if (match != null) Variable.withString(match),
+        if (cookbookId != null) Variable.withString(cookbookId),
+      ],
+      readsFrom: {recipes, recipeTranslations, ingredients, ingredientGroups, if (cookbookId != null) cookbookRecipes},
     ).watch().map(
       (rows) => [
         for (final row in rows)
@@ -395,37 +440,45 @@ class AppDatabase extends _$AppDatabase {
             cuisine: row.readNullable<String>('cuisine'),
             dietMark: row.readNullable<String>('diet_mark'),
             ingredientNames: row.readNullable<String>('items')?.split('\n') ?? const [],
+            extractionMethod: row.readNullable<String>('extraction_method'),
+            favourite: row.read<bool>('favourite'),
+            createdAt: row.read<DateTime>('created_at'),
+            addedAt: row.readNullable<DateTime>('added_at'),
           ),
       ],
     );
   }
 
   /// Every live recipe's servings and ingredients (for nutrition on cards and in the plan).
-  Stream<Map<String, ({double? servings, List<Ingredient> items})>> watchIngredientsByRecipe() => customSelect(
-    'SELECT r.id, r.servings, i.raw, i.quantity, i.quantity_max, i.unit, i.item, i.note FROM recipes r '
-    'LEFT JOIN ingredient_groups g ON g.recipe_id = r.id LEFT JOIN ingredients i ON i.group_id = g.id '
-    'WHERE r.deleted_at IS NULL ORDER BY r.id, g.position, i.position',
-    readsFrom: {recipes, ingredients, ingredientGroups},
-  ).watch().map((rows) {
-    final out = <String, ({double? servings, List<Ingredient> items})>{};
-    for (final row in rows) {
-      final id = row.read<String>('id');
-      final entry = out.putIfAbsent(id, () => (servings: row.readNullable<double>('servings'), items: <Ingredient>[]));
-      final raw = row.readNullable<String>('raw');
-      if (raw == null) continue;
-      entry.items.add(
-        Ingredient(
-          raw: raw,
-          quantity: row.readNullable<double>('quantity'),
-          quantityMax: row.readNullable<double>('quantity_max'),
-          unit: row.readNullable<String>('unit'),
-          item: row.read<String>('item'),
-          note: row.readNullable<String>('note'),
-        ),
-      );
-    }
-    return out;
-  });
+  Stream<Map<String, ({double? servings, List<Ingredient> items})>> watchIngredientsByRecipe() =>
+      customSelect(
+        'SELECT r.id, r.servings, i.raw, i.quantity, i.quantity_max, i.unit, i.item, i.note FROM recipes r '
+        'LEFT JOIN ingredient_groups g ON g.recipe_id = r.id LEFT JOIN ingredients i ON i.group_id = g.id '
+        'WHERE r.deleted_at IS NULL ORDER BY r.id, g.position, i.position',
+        readsFrom: {recipes, ingredients, ingredientGroups},
+      ).watch().map((rows) {
+        final out = <String, ({double? servings, List<Ingredient> items})>{};
+        for (final row in rows) {
+          final id = row.read<String>('id');
+          final entry = out.putIfAbsent(
+            id,
+            () => (servings: row.readNullable<double>('servings'), items: <Ingredient>[]),
+          );
+          final raw = row.readNullable<String>('raw');
+          if (raw == null) continue;
+          entry.items.add(
+            Ingredient(
+              raw: raw,
+              quantity: row.readNullable<double>('quantity'),
+              quantityMax: row.readNullable<double>('quantity_max'),
+              unit: row.readNullable<String>('unit'),
+              item: row.read<String>('item'),
+              note: row.readNullable<String>('note'),
+            ),
+          );
+        }
+        return out;
+      });
 
   /// Turns user input into a safe FTS5 prefix query: `chick pea` -> `"chick"* "pea"*`.
   static String? ftsQuery(String input) {
@@ -517,8 +570,14 @@ class AppDatabase extends _$AppDatabase {
       imagePath: row.imagePath,
       dietMark: row.dietMark,
       intro: row.intro == null ? null : RecipeIntro.tryFromJson(jsonDecode(row.intro!)),
+      favourite: row.favourite,
     );
   }
+
+  /// The heart. Counts as a change (newer `updated_at`), so it wins in a merge restore.
+  Future<void> setFavourite(String id, bool on) => (update(recipes)..where((r) => r.id.equals(id))).write(
+    RecipesCompanion(favourite: Value(on), updatedAt: Value(DateTime.now().toUtc())),
+  );
 
   /// Sets (or, with null, removes) a recipe's intro. Counts as a change (newer `updated_at`).
   Future<void> setIntro(String id, RecipeIntro? intro) => (update(recipes)..where((r) => r.id.equals(id))).write(
@@ -582,4 +641,142 @@ class AppDatabase extends _$AppDatabase {
     await (delete(recipes)..where((r) => r.id.isIn(ids))).go();
     return [for (final r in old) ?r.imagePath];
   });
+
+  // -------------------------------------------------------------------------------------------
+  // Cookbooks (v7)
+
+  /// Every cookbook in the user's order, with its live recipe count and automatic cover.
+  Stream<List<CookbookInfo>> watchCookbooks() {
+    const live =
+        'FROM cookbook_recipes cr JOIN recipes r ON r.id = cr.recipe_id '
+        'WHERE cr.cookbook_id = c.id AND r.deleted_at IS NULL';
+    const first = '$live AND (r.image_path IS NOT NULL OR r.image_url IS NOT NULL) ORDER BY cr.added_at, r.id LIMIT 1';
+    return customSelect(
+      'SELECT c.*, (SELECT COUNT(*) $live) AS n, (SELECT r.image_path $first) AS first_path, '
+      '(SELECT r.image_url $first) AS first_url FROM cookbooks c ORDER BY c.position, c.created_at',
+      readsFrom: {cookbooks, cookbookRecipes, recipes},
+    ).watch().map(
+      (rows) => [
+        for (final row in rows)
+          CookbookInfo(
+            id: row.read<String>('id'),
+            name: row.read<String>('name'),
+            emoji: row.readNullable<String>('emoji'),
+            coverPath: row.readNullable<String>('cover_path'),
+            position: row.read<int>('position'),
+            count: row.read<int>('n'),
+            firstImagePath: row.readNullable<String>('first_path'),
+            firstImageUrl: row.readNullable<String>('first_url'),
+            createdAt: row.read<DateTime>('created_at'),
+            updatedAt: row.read<DateTime>('updated_at'),
+          ),
+      ],
+    );
+  }
+
+  /// A new cookbook at the end of the list.
+  Future<void> createCookbook({required String id, required String name, String? emoji, DateTime? now}) =>
+      transaction(() async {
+        final at = (now ?? DateTime.now()).toUtc();
+        final max = await customSelect('SELECT MAX(position) AS m FROM cookbooks').getSingle();
+        await into(cookbooks).insert(
+          CookbookRow(
+            id: id,
+            name: name,
+            emoji: emoji,
+            position: (max.readNullable<int>('m') ?? -1) + 1,
+            createdAt: at,
+            updatedAt: at,
+          ),
+        );
+      });
+
+  /// Changes a cookbook's name, emoji or picked cover (`Value(null)`: back to automatic).
+  Future<void> updateCookbook(
+    String id, {
+    String? name,
+    Value<String?> emoji = const Value.absent(),
+    Value<String?> coverPath = const Value.absent(),
+  }) => (update(cookbooks)..where((c) => c.id.equals(id))).write(
+    CookbooksCompanion(
+      name: name == null ? const Value.absent() : Value(name),
+      emoji: emoji,
+      coverPath: coverPath,
+      updatedAt: Value(DateTime.now().toUtc()),
+    ),
+  );
+
+  /// Stores [ids] as the cookbooks' order.
+  Future<void> reorderCookbooks(List<String> ids) => transaction(() async {
+    for (final (i, id) in ids.indexed) {
+      await (update(cookbooks)..where((c) => c.id.equals(id))).write(CookbooksCompanion(position: Value(i)));
+    }
+  });
+
+  /// Deletes a cookbook and its memberships, never its recipes. Returns what was deleted, so the
+  /// UI can offer Undo ([restoreCookbook]).
+  Future<(CookbookRow, List<CookbookRecipeRow>)?> deleteCookbook(String id) => transaction(() async {
+    final row = await (select(cookbooks)..where((c) => c.id.equals(id))).getSingleOrNull();
+    if (row == null) return null;
+    final members = await (select(cookbookRecipes)..where((m) => m.cookbookId.equals(id))).get();
+    await (delete(cookbooks)..where((c) => c.id.equals(id))).go(); // memberships by cascade
+    return (row, members);
+  });
+
+  /// Undo for [deleteCookbook]. Memberships of recipes purged in between are skipped.
+  Future<void> restoreCookbook(CookbookRow row, List<CookbookRecipeRow> members) => transaction(() async {
+    await into(cookbooks).insertOnConflictUpdate(row);
+    final live = {
+      for (final r in await (selectOnly(recipes)..addColumns([recipes.id])).get()) r.read(recipes.id)!,
+    };
+    for (final m in members) {
+      if (live.contains(m.recipeId)) await into(cookbookRecipes).insert(m, mode: InsertMode.insertOrIgnore);
+    }
+  });
+
+  /// The cookbooks [recipeId] is in.
+  Stream<Set<String>> watchCookbookIdsFor(String recipeId) => (select(
+    cookbookRecipes,
+  )..where((m) => m.recipeId.equals(recipeId))).watch().map((rows) => {for (final r in rows) r.cookbookId});
+
+  Future<Set<String>> cookbookIdsFor(String recipeId) async => {
+    for (final r in await (select(cookbookRecipes)..where((m) => m.recipeId.equals(recipeId))).get()) r.cookbookId,
+  };
+
+  /// Puts [recipeId] in exactly [cookbookIds]: adds the new ones (now), removes the others and
+  /// keeps when the rest were added.
+  Future<void> setRecipeCookbooks(String recipeId, Set<String> cookbookIds, {DateTime? now}) => transaction(() async {
+    final at = (now ?? DateTime.now()).toUtc();
+    await (delete(cookbookRecipes)..where((m) => m.recipeId.equals(recipeId) & m.cookbookId.isNotIn(cookbookIds))).go();
+    for (final id in cookbookIds) {
+      await into(cookbookRecipes).insert(
+        CookbookRecipeRow(cookbookId: id, recipeId: recipeId, addedAt: at),
+        mode: InsertMode.insertOrIgnore,
+      );
+    }
+  });
+
+  /// Adds every recipe in [recipeIds] to every cookbook in [cookbookIds] (multi-select).
+  Future<void> addToCookbooks(Iterable<String> recipeIds, Iterable<String> cookbookIds, {DateTime? now}) =>
+      transaction(() async {
+        final at = (now ?? DateTime.now()).toUtc();
+        for (final c in cookbookIds) {
+          for (final r in recipeIds) {
+            await into(cookbookRecipes).insert(
+              CookbookRecipeRow(cookbookId: c, recipeId: r, addedAt: at),
+              mode: InsertMode.insertOrIgnore,
+            );
+          }
+        }
+      });
+
+  /// Takes [recipeIds] out of [cookbookId] (the recipes stay).
+  Future<void> removeFromCookbook(String cookbookId, Iterable<String> recipeIds) =>
+      (delete(cookbookRecipes)..where((m) => m.cookbookId.equals(cookbookId) & m.recipeId.isIn(recipeIds))).go();
+
+  /// Picked cover photos in use (to clean up the unused ones).
+  Future<Set<String>> coverPaths() async => {
+    for (final r in await (selectOnly(cookbooks)..addColumns([cookbooks.coverPath])).get())
+      ?r.read(cookbooks.coverPath),
+  };
 }

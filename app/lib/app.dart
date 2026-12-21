@@ -10,6 +10,9 @@ import 'theme/brand.dart';
 import 'ui/askbro/ask_bro_screen.dart';
 import 'ui/askbro/what_can_i_cook_screen.dart';
 import 'ui/cook/cook_mode_screen.dart';
+import 'ui/cookbooks/cookbook_detail_screen.dart';
+import 'ui/cookbooks/cookbooks_screen.dart';
+import 'ui/cookbooks/open_cookbook_screen.dart';
 import 'ui/grocery/grocery_screen.dart';
 import 'ui/home_shell.dart';
 import 'ui/plan/plan_screen.dart';
@@ -49,7 +52,11 @@ final router = GoRouter(
                     GoRoute(
                       parentNavigatorKey: _rootKey,
                       path: 'edit',
-                      builder: (_, state) => EditRecipeRoute(recipeId: state.pathParameters['id']!),
+                      // `?saveTo=1`: the "Save to…" notification action opens the cookbook picker.
+                      builder: (_, state) => EditRecipeRoute(
+                        recipeId: state.pathParameters['id']!,
+                        openSaveTo: state.uri.queryParameters['saveTo'] == '1',
+                      ),
                     ),
                     // Cook mode; `?lang=` picks the translation to cook from. Timer notifications open it.
                     GoRoute(
@@ -66,7 +73,22 @@ final router = GoRouter(
                 GoRoute(
                   parentNavigatorKey: _rootKey,
                   path: 'import/:id',
-                  builder: (_, state) => ImportResultScreen(importId: state.pathParameters['id']!),
+                  builder: (_, state) => ImportResultScreen(
+                    importId: state.pathParameters['id']!,
+                    openSaveTo: state.uri.queryParameters['saveTo'] == '1',
+                  ),
+                ),
+                GoRoute(parentNavigatorKey: _rootKey, path: 'cookbooks', builder: (_, _) => const CookbooksScreen()),
+                GoRoute(
+                  parentNavigatorKey: _rootKey,
+                  path: 'cookbook/:id',
+                  builder: (_, state) => CookbookDetailScreen(cookbookId: state.pathParameters['id']!),
+                ),
+                // A .sousbro file opened from another app (MainActivity hands over a token).
+                GoRoute(
+                  parentNavigatorKey: _rootKey,
+                  path: 'open-file',
+                  builder: (_, state) => OpenCookbookScreen(token: state.uri.queryParameters['token'] ?? ''),
                 ),
                 GoRoute(parentNavigatorKey: _rootKey, path: 'imports', builder: (_, _) => const ImportsScreen()),
                 GoRoute(

@@ -128,7 +128,9 @@ class ImportForegroundService : Service() {
                     // A pasted link with the app open: the app shows the result itself.
                     val appShowsIt = source == "paste" && MainActivity.isResumed && mainChannel != null
                     if (id != null && title != null && outcome != "cancelled" && !appShowsIt) {
-                        notifications(this).notify(resultId(id), result(this, id, title, call.argument<String>("text") ?: ""))
+                        // A shared recipe is already saved: offer "Save to…" (the cookbook picker).
+                        val saved = outcome == "ok" && source == "share"
+                        notifications(this).notify(resultId(id), result(this, id, title, call.argument<String>("text") ?: "", saved))
                     }
                     relay(outcome, id, null)
                 }
@@ -310,16 +312,26 @@ class ImportForegroundService : Service() {
                 .build()
         }
 
-        /** "Recipe saved, tap to review" / "Recipe ready to review" / "Import failed": opens /import/<id>. */
-        private fun result(ctx: Context, id: String, title: String, text: String): Notification {
-            val open = PendingIntent.getActivity(
+        /**
+         * "Recipe saved, tap to review" / "Recipe ready to review" / "Import failed": opens
+         * /import/<id>. A [saved] recipe also gets "Save to…", which opens the cookbook picker.
+         */
+        private fun result(ctx: Context, id: String, title: String, text: String, saved: Boolean): Notification {
+            fun link(path: String, code: Int) = PendingIntent.getActivity(
                 ctx,
-                resultId(id),
-                Intent(Intent.ACTION_VIEW, Uri.parse("sousbro://open/import/$id"), ctx, MainActivity::class.java)
+                code,
+                Intent(Intent.ACTION_VIEW, Uri.parse("sousbro://open/$path"), ctx, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            return builder(ctx).setContentTitle(title).setContentText(text).setContentIntent(open).setAutoCancel(true).build()
+            val b = builder(ctx).setContentTitle(title).setContentText(text)
+                .setContentIntent(link("import/$id", resultId(id)))
+                .setAutoCancel(true)
+            if (saved) {
+                @Suppress("DEPRECATION")
+                b.addAction(Notification.Action.Builder(0, "Save to…", link("import/$id?saveTo=1", resultId(id) + 1)).build())
+            }
+            return b.build()
         }
     }
 }

@@ -14,6 +14,7 @@ Future<Recipe> duplicateRecipe(AppDatabase db, ImageStore images, Recipe r, {Dat
     createdAt: at,
     updatedAt: at,
     deletedAt: null,
+    favourite: false,
     imagePath: r.imagePath == null ? null : await images.copy(r.imagePath!),
   );
   await db.saveRecipe(copy);

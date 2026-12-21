@@ -2,19 +2,27 @@
 /// recipes' local photos. It never holds API keys or other secrets: settings come from an
 /// allowlist of non-secret shared_preferences keys, and secure storage is never read.
 ///
-/// Layout (format 4; format 3 had no AI-created recipes (extraction_method "ai_generated") or
+/// Layout (format 5; format 4 had no cookbooks or favourites; format 3 had no AI-created recipes (extraction_method "ai_generated") or
 /// Preferences settings, format 2 also no nutrition_matches.json, format 1 also no diet_mark,
 /// intro or emoji_overrides.json):
-///   manifest.json        {format, format_version, app_version, schema_version, created_at, counts}
-///   recipes.json         [Recipe JSON + extraction_method, edited_at, image_path, diet_mark, intro], tombstones too
+///   manifest.json        {format, format_version, kind, app_version, schema_version, created_at, counts}
+///                        kind: "full" (absent in formats 1-4) or "cookbook" (one shared cookbook)
+///   recipes.json         [Recipe JSON + extraction_method, edited_at, image_path, diet_mark, intro, favourite],
+///                        tombstones too
 ///   translations.json    [{recipe_id, translation}]            (schema >= 3)
 ///   meal_plan.json       [{id, day, slot, position, recipe_id, note, servings, created_at}] (>= 4)
 ///   grocery.json         [{id, name, key, aisle, amount, checked, manual, sources, position, created_at}] (>= 4)
 ///   aisle_overrides.json [{key, aisle}]                        (>= 4)
 ///   emoji_overrides.json [{key, emoji}]                        (>= 5)
 ///   nutrition_matches.json [{key, food_id, source, updated_at}] (>= 6)
+///   cookbooks.json       [{id, name, emoji, cover_path, position, created_at, updated_at}] (>= 7)
+///   cookbook_recipes.json [{cookbook_id, recipe_id, added_at}] (>= 7)
 ///   settings.json        {key: value}, allowlisted keys only
-///   `images/<name>`      local recipe photos (the file names in image_path)
+///   `images/<name>`      local recipe photos and picked cookbook covers (image_path, cover_path)
+///
+/// A cookbook file (kind "cookbook", shared with friends) holds one cookbook, its live recipes
+/// (no favourites) and their photos; every other file is empty. It's only ever merged in, and
+/// never touches settings, the plan or the grocery list.
 library;
 
 import 'dart:convert';
@@ -29,7 +37,11 @@ import '../data/recipe.dart';
 import '../data/translation.dart';
 
 const backupFormat = 'sousbro-backup';
-const backupFormatVersion = 4;
+const backupFormatVersion = 5;
+
+/// manifest `kind`: a whole collection, or one cookbook shared with friends.
+enum BackupKind { full, cookbook }
+
 const backupExtension = '.sousbro';
 
 /// Caps that keep a hostile or broken file from filling memory or storage.
@@ -87,6 +99,7 @@ const _settingKinds = <String, _Kind>{
   'nutrition_ai_match': _Kind.bool,
   'pref_diet': _Kind.string,
   'pref_avoid': _Kind.stringList,
+  'hidden_smart_cookbooks': _Kind.stringList,
 };
 
 /// The allowlisted keys (for tests and the restore that clears them).
@@ -128,6 +141,7 @@ class BackupCounts {
     required this.aisleOverrides,
     required this.emojiOverrides,
     this.nutritionMatches = 0,
+    this.cookbooks = 0,
     required this.photos,
     required this.settings,
   });
@@ -140,6 +154,7 @@ class BackupCounts {
   final int aisleOverrides;
   final int emojiOverrides;
   final int nutritionMatches;
+  final int cookbooks;
   final int photos;
   final int settings;
 
@@ -152,6 +167,7 @@ class BackupCounts {
     'aisle_overrides': aisleOverrides,
     'emoji_overrides': emojiOverrides,
     'nutrition_matches': nutritionMatches,
+    'cookbooks': cookbooks,
     'photos': photos,
     'settings': settings,
   };
@@ -173,6 +189,8 @@ class BackupContent {
     required this.aisleOverrides,
     required this.emojiOverrides,
     this.nutritionMatches = const [],
+    this.cookbooks = const [],
+    this.cookbookRecipes = const [],
     required this.settings,
     required this.photos,
   });
@@ -184,9 +202,11 @@ class BackupContent {
   final List<AisleOverrideRow> aisleOverrides;
   final List<EmojiOverrideRow> emojiOverrides;
   final List<NutritionMatchRow> nutritionMatches;
+  final List<CookbookRow> cookbooks;
+  final List<CookbookRecipeRow> cookbookRecipes;
   final Map<String, Object> settings;
 
-  /// Photo file names (in the archive when reading one, on disk when writing one).
+  /// Photo file names (recipe photos and picked covers) (in the archive when reading one, on disk when writing one).
   final Set<String> photos;
 
   BackupCounts get counts => BackupCounts(
@@ -198,6 +218,7 @@ class BackupContent {
     aisleOverrides: aisleOverrides.length,
     emojiOverrides: emojiOverrides.length,
     nutritionMatches: nutritionMatches.length,
+    cookbooks: cookbooks.length,
     photos: photos.length,
     settings: settings.length,
   );
@@ -220,8 +241,41 @@ class BackupContent {
       for (final n in nutritionMatches)
         {'key': n.key, 'food_id': n.foodId, 'source': n.source, 'updated_at': _iso(n.updatedAt)},
     ],
+    'cookbooks.json': [for (final c in cookbooks) _cookbookToJson(c)],
+    'cookbook_recipes.json': [
+      for (final m in cookbookRecipes)
+        {'cookbook_id': m.cookbookId, 'recipe_id': m.recipeId, 'added_at': _iso(m.addedAt)},
+    ],
     'settings.json': settings,
   };
+}
+
+Map<String, Object?> _cookbookToJson(CookbookRow c) => {
+  'id': c.id,
+  'name': c.name,
+  'emoji': c.emoji,
+  'cover_path': c.coverPath,
+  'position': c.position,
+  'created_at': _iso(c.createdAt),
+  'updated_at': _iso(c.updatedAt),
+};
+
+/// A damaged cookbook entry throws (the file is refused); a bad emoji or cover is dropped.
+CookbookRow _cookbookFromJson(Map<String, dynamic> j) {
+  final id = j['id'], name = j['name'];
+  if (id is! String || id.isEmpty || name is! String || name.trim().isEmpty) {
+    throw const FormatException('cookbook');
+  }
+  final emoji = j['emoji'], cover = j['cover_path'];
+  return CookbookRow(
+    id: id,
+    name: name.trim().length > 80 ? name.trim().substring(0, 80) : name.trim(),
+    emoji: emoji is String && _okEmoji(emoji) ? emoji : null,
+    coverPath: cover is String && isSafeImageName(cover) ? cover : null,
+    position: j['position'] is int ? j['position'] as int : 0,
+    createdAt: _date(j['created_at']),
+    updatedAt: _date(j['updated_at']),
+  );
 }
 
 String? _iso(DateTime? d) => d?.toUtc().toIso8601String();
@@ -241,21 +295,20 @@ Map<String, Object?> recipeToBackupJson(Recipe r) => {
   'image_path': r.imagePath,
   'diet_mark': r.dietMark,
   'intro': r.intro?.toJson(),
+  'favourite': r.favourite,
 };
 
 Recipe recipeFromBackupJson(Map<String, dynamic> j) {
   if (j['id'] is! String || (j['id'] as String).isEmpty) throw const FormatException('recipe without id');
   if (j['created_at'] is! String || j['updated_at'] is! String) throw const FormatException('recipe dates');
   final image = j['image_path'] as String?;
-  return Recipe.fromJson(
-    j,
-    extractionMethod: j['extraction_method'] as String?,
-  ).copyWith(
+  return Recipe.fromJson(j, extractionMethod: j['extraction_method'] as String?).copyWith(
     editedAt: _dateOrNull(j['edited_at']),
     imagePath: image != null && isSafeImageName(image) ? image : null,
     // An unknown mark or a damaged intro is dropped, never the recipe.
     dietMark: DietMark.fromKey(j['diet_mark'] as String?)?.key,
     intro: RecipeIntro.tryFromJson(j['intro']),
+    favourite: j['favourite'] == true,
   );
 }
 
@@ -318,6 +371,7 @@ Future<BackupCounts> writeBackup(
   required Directory imageDir,
   required String appVersion,
   required int schemaVersion,
+  BackupKind kind = BackupKind.full,
   DateTime? now,
 }) async {
   final photos = {
@@ -332,6 +386,8 @@ Future<BackupCounts> writeBackup(
     aisleOverrides: content.aisleOverrides,
     emojiOverrides: content.emojiOverrides,
     nutritionMatches: content.nutritionMatches,
+    cookbooks: content.cookbooks,
+    cookbookRecipes: content.cookbookRecipes,
     settings: content.settings,
     photos: photos,
   );
@@ -339,6 +395,7 @@ Future<BackupCounts> writeBackup(
   final manifest = {
     'format': backupFormat,
     'format_version': backupFormatVersion,
+    'kind': kind.name,
     'app_version': appVersion,
     'schema_version': schemaVersion,
     'created_at': _iso(now ?? DateTime.now()),
@@ -377,11 +434,13 @@ class BackupManifest {
     required this.appVersion,
     required this.schemaVersion,
     required this.createdAt,
+    this.kind = BackupKind.full,
   });
   final int formatVersion;
   final String appVersion;
   final int schemaVersion;
   final DateTime createdAt;
+  final BackupKind kind;
 }
 
 /// A validated backup, ready to preview and restore. Close it when done.
@@ -394,6 +453,11 @@ class OpenedBackup {
   final InputFileStream _input;
 
   BackupCounts get counts => content.counts;
+
+  bool get isCookbook => manifest.kind == BackupKind.cookbook;
+
+  /// A cookbook file's cookbook (it holds exactly one).
+  CookbookRow? get cookbook => isCookbook ? content.cookbooks.single : null;
 
   /// A photo's bytes, or null when it's missing or too large.
   Uint8List? photo(String name) {
@@ -440,6 +504,11 @@ Map<String, Object?> migrateBackupFiles(
   if (fromSchema < 5) out['emoji_overrides.json'] = const [];
   // v5 -> v6: nutrition matches (user choices and cached AI picks).
   if (fromSchema < 6) out['nutrition_matches.json'] = const [];
+  // v6 -> v7: cookbooks and their recipes; recipes gained favourite (absent means false).
+  if (fromSchema < 7) {
+    out['cookbooks.json'] = const [];
+    out['cookbook_recipes.json'] = const [];
+  }
   for (final name in _dataFiles) {
     out[name] ??= name == 'settings.json' ? const <String, Object?>{} : const [];
   }
@@ -454,6 +523,8 @@ const _dataFiles = [
   'aisle_overrides.json',
   'emoji_overrides.json',
   'nutrition_matches.json',
+  'cookbooks.json',
+  'cookbook_recipes.json',
   'settings.json',
 ];
 
@@ -510,11 +581,17 @@ Future<OpenedBackup> openBackup(File file, {required int currentSchema}) async {
       'This backup was made by a newer version of SousBro. Update the app, then restore it again.',
     );
   }
+  final kind = switch (m['kind']) {
+    null || 'full' => BackupKind.full,
+    'cookbook' when formatVersion >= 5 => BackupKind.cookbook,
+    _ => throw const BackupException(damagedMessage),
+  };
   final manifest = BackupManifest(
     formatVersion: formatVersion,
     appVersion: m['app_version'] as String? ?? '?',
     schemaVersion: schema,
     createdAt: _date(m['created_at']),
+    kind: kind,
   );
   if (archive.findFile('recipes.json') == null) throw const BackupException(damagedMessage);
 
@@ -524,6 +601,10 @@ Future<OpenedBackup> openBackup(File file, {required int currentSchema}) async {
   final recipes = [for (final j in list('recipes.json')) recipeFromBackupJson(j)];
   final ids = {for (final r in recipes) r.id};
   if (ids.length != recipes.length) throw const BackupException(damagedMessage);
+  final cookbooks = [for (final j in list('cookbooks.json')) _cookbookFromJson(j)];
+  final bookIds = {for (final c in cookbooks) c.id};
+  if (bookIds.length != cookbooks.length) throw const BackupException(damagedMessage);
+  if (kind == BackupKind.cookbook && cookbooks.length != 1) throw const BackupException(damagedMessage);
   final photosInZip = {
     for (final f in archive)
       if (f.isFile && f.name.startsWith('images/') && isSafeImageName(f.name.substring(7))) f.name.substring(7),
@@ -565,13 +646,58 @@ Future<OpenedBackup> openBackup(File file, {required int currentSchema}) async {
             updatedAt: _date(j['updated_at']),
           ),
     ],
-    settings: cleanSettings(files['settings.json']! as Map<String, dynamic>),
+    cookbooks: cookbooks,
+    cookbookRecipes: [
+      for (final j in list('cookbook_recipes.json'))
+        // Only links between a cookbook and a recipe that are both in the file.
+        if (bookIds.contains(j['cookbook_id']) && ids.contains(j['recipe_id']))
+          CookbookRecipeRow(
+            cookbookId: j['cookbook_id'] as String,
+            recipeId: j['recipe_id'] as String,
+            addedAt: _date(j['added_at']),
+          ),
+    ],
+    // A cookbook file never carries settings.
+    settings: kind == BackupKind.cookbook ? const {} : cleanSettings(files['settings.json']! as Map<String, dynamic>),
     photos: {
       for (final r in recipes)
         if (r.imagePath case final p? when photosInZip.contains(p)) p,
+      for (final c in cookbooks)
+        if (c.coverPath case final p? when photosInZip.contains(p)) p,
     },
   );
-  return (manifest, content);
+  return (manifest, kind == BackupKind.cookbook ? _cookbookOnly(content) : content);
+}
+
+/// What a cookbook file may bring in: its cookbook, the live recipes in it (no hearts: those are
+/// the sender's) and their photos. Anything else in the file is ignored.
+BackupContent _cookbookOnly(BackupContent c) {
+  final members = {for (final m in c.cookbookRecipes) m.recipeId};
+  final recipes = [
+    for (final r in c.recipes)
+      if (members.contains(r.id) && r.deletedAt == null) r.copyWith(favourite: false),
+  ];
+  final ids = {for (final r in recipes) r.id};
+  final cover = c.cookbooks.single.coverPath;
+  return BackupContent(
+    recipes: recipes,
+    translations: const [],
+    planEntries: const [],
+    groceryItems: const [],
+    aisleOverrides: const [],
+    emojiOverrides: const [],
+    cookbooks: c.cookbooks,
+    cookbookRecipes: [
+      for (final m in c.cookbookRecipes)
+        if (ids.contains(m.recipeId)) m,
+    ],
+    settings: const {},
+    photos: {
+      for (final r in recipes)
+        if (r.imagePath case final p? when c.photos.contains(p)) p,
+      if (cover != null && c.photos.contains(cover)) cover,
+    },
+  );
 }
 
 /// A picked emoji is short text (one emoji, maybe with modifiers), never a long string.

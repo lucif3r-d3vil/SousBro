@@ -13,6 +13,7 @@ import 'generated_migrations/schema_v2.dart' as v2;
 import 'generated_migrations/schema_v3.dart' as v3;
 import 'generated_migrations/schema_v4.dart' as v4;
 import 'generated_migrations/schema_v5.dart' as v5;
+import 'generated_migrations/schema_v6.dart' as v6;
 
 void main() {
   late SchemaVerifier verifier;
@@ -156,10 +157,10 @@ void main() {
     await db.close();
   });
 
-  test('every older schema (v1..v5) migrates to the current v6 schema', () async {
-    for (final from in [1, 2, 3, 4]) {
+  test('every older schema (v1..v6) migrates to the current v7 schema', () async {
+    for (final from in [1, 2, 3, 4, 5, 6]) {
       final db = AppDatabase(await verifier.startAt(from));
-      await verifier.migrateAndValidate(db, 6);
+      await verifier.migrateAndValidate(db, 7);
       await db.close();
     }
   });
@@ -197,8 +198,12 @@ void main() {
     await db.setDietMark('r1', 'veg');
     await db.setIntro(
       'r1',
-      RecipeIntro(text: 'A cosy curry.', tips: const ['Brown the onions well.'], promptVersion: 'intro-v1',
-          createdAt: DateTime.utc(2026, 2, 1)),
+      RecipeIntro(
+        text: 'A cosy curry.',
+        tips: const ['Brown the onions well.'],
+        promptVersion: 'intro-v1',
+        createdAt: DateTime.utc(2026, 2, 1),
+      ),
     );
     await db.setEmojiOverride('chicken', '🐔');
     final after = (await db.getRecipe('r1'))!;
@@ -237,6 +242,42 @@ void main() {
     await db.setNutritionMatch('paneer', 'ricotta', source: 'ai');
     final m = (await db.watchNutritionMatches().first)['paneer']!;
     expect((m.foodId, m.source), ('paneer', 'user'), reason: 'an AI pick never replaces the user choice');
+    await db.close();
+  });
+
+  test('v6 -> v7 keeps recipes and plan; favourites and cookbooks start empty and work', () async {
+    final schema = await verifier.schemaAt(6);
+    final old = v6.DatabaseAtV6(schema.newConnection());
+    await old.customStatement(
+      "INSERT INTO recipes (id, title, tags, diet, source_url, created_at, updated_at, diet_mark) "
+      "VALUES ('r1', 'Dal tadka', '[]', '[]', 'https://site.example/dal', "
+      "'2026-05-02T03:04:05.000Z', '2026-05-02T03:04:05.000Z', 'veg')",
+    );
+    await old.customStatement(
+      "INSERT INTO meal_plan_entries (id, day, slot, position, recipe_id, created_at) "
+      "VALUES ('p1', '2026-05-05', 'dinner', 0, 'r1', '2026-05-02T03:04:05.000Z')",
+    );
+    await old.customStatement(
+      "INSERT INTO nutrition_matches (key, food_id, source, updated_at) "
+      "VALUES ('toor dal', 'pigeon_peas', 'user', '2026-05-02T03:04:05.000Z')",
+    );
+    await old.close();
+
+    final db = AppDatabase(schema.newConnection());
+    final r = (await db.getRecipe('r1'))!;
+    expect((r.title, r.dietMark, r.favourite), ('Dal tadka', 'veg', false));
+    expect(await db.select(db.mealPlanEntries).get(), hasLength(1));
+    expect((await db.watchNutritionMatches().first).keys, ['toor dal']);
+    expect(await db.watchCookbooks().first, isEmpty);
+
+    await db.setFavourite('r1', true);
+    await db.createCookbook(id: 'c1', name: 'Weeknights', emoji: '🍲');
+    await db.setRecipeCookbooks('r1', {'c1'});
+    final summary = (await db.watchRecipes().first).single;
+    expect(summary.favourite, isTrue);
+    expect(summary.createdAt, DateTime.utc(2026, 5, 2, 3, 4, 5));
+    final book = (await db.watchCookbooks().first).single;
+    expect((book.name, book.emoji, book.count), ('Weeknights', '🍲', 1));
     await db.close();
   });
 }

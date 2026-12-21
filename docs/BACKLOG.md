@@ -8,7 +8,7 @@ Not scheduled yet. Move an item into a phase (CLAUDE.md "Roadmap") when it's pic
 
 ## Later (Phase 1 and 2)
 
-- Cookbooks, tag filters.
+- Tag filters (cookbooks and the veg/time/cuisine/source filters are done).
 
 ## Dropped
 
