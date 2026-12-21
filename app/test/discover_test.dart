@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -11,7 +12,9 @@ import 'package:sousbro/discover/discover_service.dart';
 import 'package:sousbro/discover/discover_video.dart';
 import 'package:sousbro/discover/taste_profile.dart';
 import 'package:sousbro/import/ingredients.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sousbro/import/video/video_bridge.dart';
+import 'package:sousbro/import/video/video_engine.dart';
 
 Recipe _r(
   String id,
@@ -63,20 +66,63 @@ DiscoverVideo _v(
 
 List<String> _ids(Iterable<DiscoverVideo> vs) => [for (final v in vs) v.id];
 
-/// Answers searches from [results] by query text; [errors] throw instead.
+/// A scripted video engine. Each query answers with its [runs] in order (the last one repeats);
+/// a run may be an [Exception] to throw. [calls] records the order of engine calls.
 class _FakeBridge implements VideoBridge {
-  _FakeBridge({this.results = const {}, this.errors = const {}});
-  final Map<String, List<Map<String, Object?>>> results;
-  final Map<String, Object> errors;
-  final searched = <String>[];
+  _FakeBridge({Map<String, List<Object>>? runs, this.ready = true, this.initError, this.ytdlpVersion = '2026.12.12'})
+    : runs = runs ?? {};
+  final Map<String, List<Object>> runs;
+  bool ready;
+  final Object? initError;
+  String? ytdlpVersion;
+  final calls = <String>[];
+  final searches = <({String query, int socket, Duration overall})>[];
   final cancelled = <String>[];
 
+  List<String> get searched => [for (final s in searches) s.query];
+
   @override
-  Future<List<Map<String, Object?>>> search(String query, {required int limit, required String processId}) async {
-    searched.add(query);
-    final e = errors[query];
-    if (e != null) throw e;
-    return results[query] ?? const [];
+  Future<bool> isReady() async {
+    calls.add('isReady');
+    return ready;
+  }
+
+  @override
+  Future<String?> ensureReady() async {
+    calls.add('ensureReady');
+    if (initError != null) throw initError!;
+    ready = true;
+    return ytdlpVersion;
+  }
+
+  @override
+  Future<String?> version() async {
+    calls.add('version');
+    return ytdlpVersion;
+  }
+
+  @override
+  Future<({bool updated, String? version})> update({String channel = 'stable'}) async {
+    calls.add('update');
+    ytdlpVersion = '2026.12.20';
+    return (updated: true, version: ytdlpVersion);
+  }
+
+  @override
+  Future<SearchRun> search(
+    String query, {
+    required int limit,
+    required String processId,
+    int socketTimeoutSec = 20,
+    Duration overallTimeout = const Duration(seconds: 90),
+  }) async {
+    calls.add('search');
+    searches.add((query: query, socket: socketTimeoutSec, overall: overallTimeout));
+    final list = runs[query] ?? const [];
+    final n = searches.where((s) => s.query == query).length - 1;
+    final r = list.isEmpty ? _ok(const []) : list[n < list.length ? n : list.length - 1];
+    if (r is SearchRun) return r;
+    throw r;
   }
 
   @override
@@ -85,6 +131,27 @@ class _FakeBridge implements VideoBridge {
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
+
+const _verbose =
+    '[debug] Command-line config: [...]\n'
+    '[debug] yt-dlp version stable@2026.12.12 from yt-dlp/yt-dlp\n'
+    '[debug] JS runtimes: quickjs-2025-04-26\n'
+    '[youtube:search] query "paneer recipe" page 1: Downloading API JSON\n';
+
+SearchRun _ok(List<Map<String, Object?>> entries) => SearchRun(
+  ok: true,
+  exitCode: 0,
+  out: entries.map(jsonEncode).join('\n'),
+  err: _verbose,
+  firstOutputMs: 1800,
+  exitMs: 2100,
+  args: const ['ytsearch15:q', '--flat-playlist'],
+  ytdlpVersion: '2026.12.12',
+);
+
+SearchRun _fail(String stderr) => SearchRun(ok: false, err: '$_verbose$stderr', exitMs: 900);
+
+const _timedOut = SearchRun(ok: false, timedOut: true, exitMs: 90000);
 
 Map<String, Object?> _entry(
   String id,
@@ -289,26 +356,117 @@ void main() {
     });
   });
 
+  group('real search output (fixture)', () {
+    final out = File('test/fixtures/discover/ytsearch_flat_print.jsonl').readAsStringSync();
+
+    test('parses every line of a real --print "%()j" run', () {
+      final parsed = parseSearchOutput(out);
+      expect(parsed.entries.length, 15);
+      expect(parsed.badLines, 0);
+      final videos = [
+        for (final (i, e) in parsed.entries.indexed) ?DiscoverVideo.fromSearchEntry(e, query: 'paneer recipe', rank: i),
+      ];
+      expect(videos.length, 15);
+      final v = videos.first;
+      expect(v.id, 'fixVideo_00');
+      expect(v.title, 'Cloudberry paneer tikka');
+      expect(v.channel, 'Example Kitchen 1');
+      expect(v.channelId, 'UCexampleChannel00000001');
+      expect(v.durationSec, 525);
+      expect(v.thumbnailUrl.host, 'i.ytimg.com');
+      expect(v.thumbnailUrl.toString(), contains('sqp=invented0')); // the 360 px one
+      expect(v.url, 'https://www.youtube.com/watch?v=fixVideo_00');
+      // Round-trips through the cache.
+      expect(DiscoverVideo.fromJson(v.toJson())!.thumbnailUrl, v.thumbnailUrl);
+    });
+
+    test('edge shapes: missing duration/thumbnail, live, upcoming, uploader only, junk lines', () {
+      final first = jsonDecode(out.split('\n').first) as Map<String, Object?>;
+      Map<String, Object?> variant(String id, Map<String, Object?> changes) =>
+          {...first, 'id': id, 'url': 'https://www.youtube.com/watch?v=$id', ...changes}
+            ..removeWhere((k, v) => changes.containsKey(k) && v == null);
+      final lines = [
+        jsonEncode(variant('noDuration1', {'duration': null, 'thumbnails': null})),
+        jsonEncode(variant('liveVideo01', {'live_status': 'is_live'})),
+        jsonEncode(variant('upcoming001', {'live_status': 'is_upcoming'})),
+        jsonEncode(variant('uploaderOnl', {'channel': null, 'channel_id': null})),
+        jsonEncode(
+          variant('otherThumb1', {
+            'thumbnails': [
+              {'url': 'https://evil.example/vi/otherThumb1/x.jpg', 'width': 360},
+              {'url': 'https://i.ytimg.com/vi/someoneElse/x.jpg', 'width': 360},
+            ],
+          }),
+        ),
+        'null',
+        'WARNING: not json',
+        '',
+      ].join('\n');
+      final parsed = parseSearchOutput(lines);
+      expect(parsed.entries.length, 5);
+      expect(parsed.badLines, 1);
+      final vs = {for (final e in parsed.entries) ?DiscoverVideo.fromSearchEntry(e, query: 'q')}.toList();
+      expect(_ids(vs), ['noDuration1', 'uploaderOnl', 'otherThumb1']);
+      expect(vs[0].durationSec, isNull);
+      expect(vs[0].thumbnailUrl.toString(), 'https://i.ytimg.com/vi/noDuration1/mqdefault.jpg');
+      expect(vs[1].channel, 'Example Kitchen 1'); // from uploader
+      expect(vs[1].channelId, '@examplekitchen1');
+      expect(vs[2].thumbnailUrl.toString(), 'https://i.ytimg.com/vi/otherThumb1/mqdefault.jpg');
+    });
+
+    test('JS runtime from verbose stderr', () {
+      expect(jsRuntimeUse(_verbose), (runtimes: 'quickjs-2025-04-26', invoked: false));
+      expect(jsRuntimeUse('[debug] JS runtimes: none\n').runtimes, 'none');
+      expect(jsRuntimeUse('[youtube] [jsc:quickjs] Solving JS challenges using quickjs').invoked, isTrue);
+      expect(jsRuntimeUse('').runtimes, isNull);
+      expect(ytdlpReleaseDate('2025.11.12'), DateTime.utc(2025, 11, 12));
+      expect(ytdlpReleaseDate('2026.01.03.232205'), DateTime.utc(2026, 1, 3));
+      expect(ytdlpReleaseDate(null), isNull);
+    });
+  });
+
   group('service', () {
     late Directory dir;
     late DateTime now;
-    setUp(() {
+    late SharedPreferences prefs;
+    setUp(() async {
       dir = Directory.systemTemp.createTempSync('discover');
       now = DateTime.utc(2026, 12, 21, 9);
+      SharedPreferences.setMockInitialValues({'video_last_update_check': now.millisecondsSinceEpoch});
+      prefs = await SharedPreferences.getInstance();
     });
     tearDown(() => dir.deleteSync(recursive: true));
 
-    DiscoverService service(VideoBridge bridge, {ThumbnailCache? thumbs}) =>
-        DiscoverService(bridge: bridge, dir: () async => dir, now: () => now, thumbnails: thumbs);
+    var reachableCalls = 0;
+    DiscoverService service(
+      VideoBridge bridge, {
+      ThumbnailCache? thumbs,
+      bool reachable = true,
+      bool withEngine = true,
+    }) => DiscoverService(
+      bridge: bridge,
+      dir: () async => dir,
+      now: () => now,
+      thumbnails: thumbs,
+      engine: withEngine ? VideoEngine(bridge, VideoEngineSettings(prefs), now: () => now) : null,
+      reachable: () async {
+        reachableCalls++;
+        return reachable;
+      },
+    );
 
     const q1 = DiscoverQuery(text: 'quick paneer recipe', term: 'paneer', why: 'w1');
     const q2 = DiscoverQuery(text: 'poha recipe', term: 'poha', why: 'w2');
 
     test('searches each query once, caches to disk and is due again after a day', () async {
       final bridge = _FakeBridge(
-        results: {
-          'quick paneer recipe': [_entry('aaaaaaaaaaa', 'Paneer recipe'), _entry('bbbbbbbbbbb', 'Paneer tikka')],
-          'poha recipe': [_entry('ccccccccccc', 'Poha recipe')],
+        runs: {
+          'quick paneer recipe': [
+            _ok([_entry('aaaaaaaaaaa', 'Paneer recipe'), _entry('bbbbbbbbbbb', 'Paneer tikka')]),
+          ],
+          'poha recipe': [
+            _ok([_entry('ccccccccccc', 'Poha recipe')]),
+          ],
         },
       );
       final s = service(bridge);
@@ -324,14 +482,168 @@ void main() {
       expect(s.isDue(cached), isTrue);
     });
 
-    test('hard caps: 5 searches per refresh, a minute apart, 6 a day', () async {
+    test(
+      'engine order: ready check, start with "Preparing", then searches; timings and JS runtime in Details',
+      () async {
+        final bridge = _FakeBridge(
+          ready: false,
+          runs: {
+            'poha recipe': [
+              _ok([_entry('ccccccccccc', 'Poha recipe')]),
+            ],
+          },
+        );
+        final stages = <String>[];
+        final r = await service(bridge).refresh([q2], onStage: stages.add);
+        expect(bridge.calls.take(3), ['isReady', 'ensureReady', 'version']);
+        expect(bridge.calls.last, 'search');
+        expect(stages, ['Preparing video engine…', 'Searching YouTube…']);
+        expect(r.details, contains('Engine ready:'));
+        expect(r.details, contains('start → first output 1800 ms → exit 2100 ms'));
+        expect(r.details, contains('JS runtime: quickjs-2025-04-26; JS used during search: no'));
+        expect(r.details, contains('Entry point: Discover, opened'));
+        expect(r.details, isNot(contains('Preparing')));
+      },
+    );
+
+    test('first search gets the long overall timeout, later ones the short one; socket 20 s', () async {
       final bridge = _FakeBridge();
       final s = service(bridge);
+      await s.refresh([q1, q2]);
+      expect(bridge.searches.map((x) => x.overall), [
+        DiscoverService.firstSearchTimeout,
+        DiscoverService.searchTimeout,
+      ]);
+      expect(bridge.searches.map((x) => x.socket), [20, 20]);
+    });
+
+    test('a timeout is retried once with --socket-timeout 40, then reported as timeout', () async {
+      var bridge = _FakeBridge(
+        runs: {
+          'quick paneer recipe': [
+            _timedOut,
+            _ok([_entry('aaaaaaaaaaa', 'Paneer recipe')]),
+          ],
+        },
+      );
+      var r = await service(bridge).refresh([q1]);
+      expect(r.status, DiscoverStatus.ok);
+      expect(bridge.searches.map((x) => x.socket), [20, 40]);
+
+      now = now.add(const Duration(days: 1));
+      bridge = _FakeBridge(
+        runs: {
+          'quick paneer recipe': [
+            _fail('ERROR: Unable to download API page: timed out (caused by TransportError(\'timed out\'))'),
+          ],
+        },
+      );
+      r = await service(bridge).refresh([q1, q2]);
+      expect(r.status, DiscoverStatus.timeout);
+      expect(bridge.searched, ['quick paneer recipe', 'quick paneer recipe']); // retried, then stopped
+      expect(r.details, contains('retrying once with --socket-timeout 40'));
+      expect(reachableCalls, 0); // a timeout is not "offline"
+    });
+
+    test('offline only when www.youtube.com is unreachable; otherwise the yt-dlp error', () async {
+      const refused = 'ERROR: Unable to download API page: [Errno 111] Connection refused';
+      var bridge = _FakeBridge(
+        runs: {
+          'quick paneer recipe': [_fail(refused)],
+        },
+      );
+      var r = await service(bridge, reachable: false).refresh([q1, q2]);
+      expect(r.status, DiscoverStatus.offline);
+      expect(bridge.searched, ['quick paneer recipe']);
+      expect(r.details, contains('generate_204: no connection'));
+
+      bridge = _FakeBridge(
+        runs: {
+          'quick paneer recipe': [_fail(refused)],
+        },
+      );
+      r = await service(bridge).refresh([q1], manual: true);
+      expect(r.status, DiscoverStatus.ytdlp);
+      expect(r.message, contains('Connection refused'));
+      expect(r.details, contains('generate_204: answered'));
+      expect(r.details, contains('stderr (last 40 lines)'));
+    });
+
+    test('classifies: bot check, 429, other yt-dlp errors, parse errors, no bridge, engine init', () async {
+      Future<DiscoverRefresh> runWith(_FakeBridge b) async {
+        now = now.add(const Duration(minutes: 5));
+        return service(b).refresh([q1], manual: true);
+      }
+
+      var r = await runWith(
+        _FakeBridge(
+          runs: {
+            'quick paneer recipe': [_fail("ERROR: [youtube] Sign in to confirm you're not a bot")],
+          },
+        ),
+      );
+      expect(r.status, DiscoverStatus.blocked);
+      r = await runWith(
+        _FakeBridge(
+          runs: {
+            'quick paneer recipe': [_fail('ERROR: HTTP Error 429: Too Many Requests')],
+          },
+        ),
+      );
+      expect(r.status, DiscoverStatus.blocked);
+      // Only the ERROR line is classified: a "timed out" warning elsewhere in stderr isn't offline.
+      r = await runWith(
+        _FakeBridge(
+          runs: {
+            'quick paneer recipe': [_fail('WARNING: Retrying: Read timed out\nERROR: Unsupported url scheme')],
+          },
+        ),
+      );
+      expect(r.status, DiscoverStatus.ytdlp);
+      expect(r.message, 'Unsupported url scheme');
+      r = await runWith(
+        _FakeBridge(
+          runs: {
+            'quick paneer recipe': [const SearchRun(ok: true, out: 'Traceback (most recent call last):\n  oops')],
+          },
+        ),
+      );
+      expect(r.status, DiscoverStatus.parse);
+      r = await runWith(
+        _FakeBridge(
+          runs: {
+            'quick paneer recipe': [MissingPluginException()],
+          },
+        ),
+      );
+      expect(r.status, DiscoverStatus.noEngine);
+      r = await runWith(_FakeBridge(ready: false, initError: const VideoEngineInitError('failed to initialize')));
+      expect(r.status, DiscoverStatus.engineInit);
+      expect(r.message, 'failed to initialize');
+    });
+
+    test('one failing search does not stop the others', () async {
+      final bridge = _FakeBridge(
+        runs: {
+          'quick paneer recipe': [_fail('ERROR: something odd')],
+          'poha recipe': [
+            _ok([_entry('ccccccccccc', 'Poha recipe')]),
+          ],
+        },
+      );
+      final r = await service(bridge).refresh([q1, q2]);
+      expect(r.status, DiscoverStatus.ok);
+      expect(_ids(r.cache.videos), ['ccccccccccc']);
+      expect(r.cache.queries.single.text, 'poha recipe');
+    });
+
+    test('rate limits: 5 searches per refresh, a minute apart, 6 a day; failures never count', () async {
+      final ok = _FakeBridge();
+      final s = service(ok);
       final many = [for (var i = 0; i < 8; i++) DiscoverQuery(text: 'q$i', term: 't$i', why: '')];
       expect((await s.refresh(many)).status, DiscoverStatus.ok);
-      expect(bridge.searched.length, maxDiscoverQueries);
-      expect((await s.refresh([q1])).status, DiscoverStatus.rateLimited);
-      expect(bridge.searched.length, maxDiscoverQueries);
+      expect(ok.searched.length, maxDiscoverQueries);
+      expect((await s.refresh([q1], manual: true)).status, DiscoverStatus.rateLimited);
       for (var i = 0; i < DiscoverService.maxPerDay - 1; i++) {
         now = now.add(const Duration(minutes: 2));
         expect((await s.refresh([q1])).status, DiscoverStatus.ok, reason: 'refresh ${i + 2}');
@@ -342,52 +654,103 @@ void main() {
       expect((await s.refresh([q1])).status, DiscoverStatus.ok);
     });
 
-    test('offline and blocked stop at once and keep the cached results', () async {
-      final ok = _FakeBridge(
-        results: {
-          'poha recipe': [_entry('ccccccccccc', 'Poha recipe')],
+    test('a failed refresh does not count, and a manual pull after it always runs', () async {
+      final failing = _FakeBridge(
+        runs: {
+          'quick paneer recipe': [_fail('ERROR: something odd')],
         },
       );
-      await service(ok).refresh([q2]);
-
-      now = now.add(const Duration(days: 1));
-      final offline = _FakeBridge(
-        errors: {
-          'quick paneer recipe': const VideoBridgeError(
-            '<urlopen error [Errno 7] No address associated with hostname>',
-          ),
-        },
-      );
-      var r = await service(offline).refresh([q1, q2]);
-      expect(r.status, DiscoverStatus.offline);
-      expect(offline.searched, ['quick paneer recipe']);
-      expect(_ids(r.cache.videos), ['ccccccccccc']);
-
-      now = now.add(const Duration(minutes: 5));
-      final blocked = _FakeBridge(
-        errors: {'quick paneer recipe': const VideoBridgeError("Sign in to confirm you're not a bot")},
-      );
-      r = await service(blocked).refresh([q1, q2]);
-      expect(r.status, DiscoverStatus.blocked);
-      expect(blocked.searched.length, 1);
-      expect(_ids(r.cache.videos), ['ccccccccccc']);
-
-      now = now.add(const Duration(minutes: 5));
-      final noEngine = _FakeBridge(errors: {'quick paneer recipe': MissingPluginException()});
-      expect((await service(noEngine).refresh([q1])).status, DiscoverStatus.unavailable);
+      final s = service(failing);
+      for (var i = 0; i < DiscoverService.maxPerDay + 2; i++) {
+        final r = await s.refresh([q1], manual: true); // back to back, no gap
+        expect(r.status, DiscoverStatus.ytdlp, reason: 'pull ${i + 1}');
+      }
+      expect((await s.load()).attempts, isEmpty);
+      expect((await s.load()).lastFailed, isTrue);
+      // Right after a success, a pull waits for the minute gap again.
+      final ok = _FakeBridge();
+      final s2 = service(ok);
+      expect((await s2.refresh([q1], manual: true)).status, DiscoverStatus.ok);
+      expect((await s2.load()).lastFailed, isFalse);
+      expect((await s2.refresh([q1], manual: true)).status, DiscoverStatus.rateLimited);
     });
 
-    test('one failing search does not stop the others', () async {
+    test('failures keep the cached results', () async {
+      await service(
+        _FakeBridge(
+          runs: {
+            'poha recipe': [
+              _ok([_entry('ccccccccccc', 'Poha recipe')]),
+            ],
+          },
+        ),
+      ).refresh([q2]);
+      now = now.add(const Duration(days: 1));
+      final r = await service(
+        _FakeBridge(
+          runs: {
+            'quick paneer recipe': [_fail('ERROR: x')],
+          },
+        ),
+      ).refresh([q1]);
+      expect(r.status, DiscoverStatus.ytdlp);
+      expect(_ids(r.cache.videos), ['ccccccccccc']);
+    });
+
+    test('engine freshness: over 30 days old updates first (auto on), or is flagged (auto off)', () async {
+      // 2026.11.12 is 39 days old on 2026-12-21.
+      var bridge = _FakeBridge(ytdlpVersion: '2026.11.12');
+      var stages = <String>[];
+      var r = await service(bridge).refresh([q1], onStage: stages.add);
+      expect(bridge.calls, ['isReady', 'ensureReady', 'version', 'ensureReady', 'update', 'search']);
+      expect(stages, ['Updating video engine…', 'Searching YouTube…']);
+      expect(r.details, contains('updated to 2026.12.20'));
+      expect(r.needsEngineUpdate, isFalse);
+
+      now = now.add(const Duration(days: 1));
+      await prefs.setBool('video_auto_update', false);
+      bridge = _FakeBridge(ytdlpVersion: '2026.11.12');
+      r = await service(bridge).refresh([q1]);
+      expect(bridge.calls, isNot(contains('update')));
+      expect(r.needsEngineUpdate, isTrue);
+      expect(r.status, DiscoverStatus.ok); // still searched
+
+      // Fresh engine, weekly check not due: no update.
+      now = now.add(const Duration(days: 1));
+      await prefs.setBool('video_auto_update', true);
+      await prefs.setInt('video_last_update_check', now.millisecondsSinceEpoch);
+      bridge = _FakeBridge(ytdlpVersion: '2026.12.12');
+      await service(bridge).refresh([q1]);
+      expect(bridge.calls, isNot(contains('update')));
+    });
+
+    test('engine is checked once per session', () async {
+      final bridge = _FakeBridge(ytdlpVersion: '2026.12.12');
+      final s = service(bridge);
+      await s.refresh([q1]);
+      now = now.add(const Duration(minutes: 5));
+      await s.refresh([q1], manual: true);
+      expect(bridge.calls.where((c) => c == 'version').length, 1);
+    });
+
+    test('diagnose: one search, full details, nothing cached, no rate limit', () async {
       final bridge = _FakeBridge(
-        errors: {'quick paneer recipe': const VideoBridgeError('ERROR: something odd')},
-        results: {
-          'poha recipe': [_entry('ccccccccccc', 'Poha recipe')],
+        runs: {
+          'paneer recipe': [
+            _ok([_entry('ccccccccccc', 'Paneer recipe')]),
+          ],
         },
       );
-      final r = await service(bridge).refresh([q1, q2]);
-      expect(r.status, DiscoverStatus.ok);
-      expect(_ids(r.cache.videos), ['ccccccccccc']);
-      expect(r.cache.queries.single.text, 'poha recipe');
+      final s = service(bridge);
+      for (var i = 0; i < 3; i++) {
+        final r = await s.diagnose();
+        expect(r.status, DiscoverStatus.ok);
+        expect(r.cache.videos.length, 1);
+        expect(r.details, contains('Entry point: Settings > Diagnostics'));
+        expect(r.details, contains('yt-dlp 2026.12.12'));
+      }
+      expect(bridge.calls.where((c) => c == 'version').length, 3); // engine always checked
+      expect(File('${dir.path}/cache.json').existsSync(), isFalse);
     });
 
     test('a damaged cache file starts over; clear deletes everything', () async {
@@ -409,8 +772,7 @@ void main() {
           return List.filled(size, 1);
         },
       );
-      final a = await thumbs.get(_v('aaaaaaaaaaa'));
-      expect(a, isNotNull);
+      expect(await thumbs.get(_v('aaaaaaaaaaa')), isNotNull);
       expect(fetched.single.toString(), 'https://i.ytimg.com/vi/aaaaaaaaaaa/mqdefault.jpg');
       await thumbs.get(_v('aaaaaaaaaaa'));
       expect(fetched.length, 1); // from disk
@@ -419,21 +781,27 @@ void main() {
       expect(await thumbs.get(_v('bbbbbbbbbbb')), isNull);
       expect(File('${dir.path}/thumbs/bbbbbbbbbbb.jpg').existsSync(), isFalse);
 
-      // A refresh keeps only the thumbnails of the new results.
       final bridge = _FakeBridge(
-        results: {
-          'poha recipe': [_entry('ccccccccccc', 'Poha recipe')],
+        runs: {
+          'poha recipe': [
+            _ok([_entry('ccccccccccc', 'Poha recipe')]),
+          ],
         },
       );
       await service(bridge, thumbs: thumbs).refresh([q2]);
       expect(File('${dir.path}/thumbs/aaaaaaaaaaa.jpg').existsSync(), isFalse);
     });
 
-    test('cancel stops the running search', () async {
-      final bridge = _FakeBridge(errors: {'quick paneer recipe': const VideoBridgeCancelled()});
+    test('cancel stops the running search and changes nothing', () async {
+      final bridge = _FakeBridge(
+        runs: {
+          'quick paneer recipe': [const VideoBridgeCancelled()],
+        },
+      );
       final r = await service(bridge).refresh([q1, q2]);
       expect(r.status, DiscoverStatus.cancelled);
       expect(bridge.searched.length, 1);
+      expect((await service(bridge).load()).lastFailed, isFalse);
     });
   });
 }

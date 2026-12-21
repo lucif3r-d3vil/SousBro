@@ -30,7 +30,13 @@ class VideoBridge private constructor(private val appContext: Context) : MethodC
             "ensureReady" -> work(result) { ensureReady(); YoutubeDL.version(appContext) }
             "getInfo" -> work(result) { getInfo(call.arg("url"), call.arg("processId")) }
             "search" -> work(result) {
-                search(call.arg("query"), call.argument<Number>("limit")!!.toInt(), call.arg("processId"))
+                search(
+                    call.arg("query"),
+                    call.argument<Number>("limit")!!.toInt(),
+                    call.arg("processId"),
+                    call.argument<Number>("socketTimeout")!!.toInt(),
+                    call.argument<Number>("overallTimeoutMs")!!.toLong(),
+                )
             }
             "download" -> work(result) {
                 download(
@@ -88,11 +94,18 @@ class VideoBridge private constructor(private val appContext: Context) : MethodC
     private fun ensureReady() {
         synchronized(lock) {
             if (ready) return
-            YoutubeDL.getInstance().init(appContext)
+            try {
+                YoutubeDL.getInstance().init(appContext)
+            } catch (e: Throwable) {
+                throw InitFailed(listOfNotNull(e.message, e.cause?.toString()).joinToString(": ").ifEmpty { e.toString() })
+            }
             videoCacheDir().deleteRecursively()
             ready = true
         }
     }
+
+    /** The engine (bundled Python + yt-dlp) couldn't be unpacked or started. Dart gets code "init". */
+    class InitFailed(message: String) : Exception(message)
 
     /** Metadata only, as yt-dlp's raw JSON (title, description, uploader_id, thumbnail, duration...). */
     private fun getInfo(url: String, processId: String): String {
@@ -105,21 +118,59 @@ class VideoBridge private constructor(private val appContext: Context) : MethodC
 
     /**
      * Discover: yt-dlp's YouTube search ("ytsearchN:<query>"), flat, so one results page and no
-     * per-video requests. Metadata only (id, title, channel, duration, description snippet), never
-     * a download. Returns yt-dlp's raw JSON playlist.
+     * per-video requests; metadata only, never a download. Each entry comes as one JSON line on
+     * stdout (`--print "%()j"`), so the first line marks when YouTube answered. `--verbose` keeps
+     * yt-dlp's debug lines (JS runtime, versions) in stderr for Details.
+     *
+     * A yt-dlp failure is not thrown: the result says what happened (exit, stderr, timings), and
+     * [overallTimeoutMs] stops a search that hangs ("timedOut"). Only a cancel from Dart throws.
      */
-    private fun search(query: String, limit: Int, processId: String): String {
+    private fun search(query: String, limit: Int, processId: String, socketTimeout: Int, overallTimeoutMs: Long): Map<String, Any?> {
         ensureReady()
         val clean = query.replace(Regex("[\\r\\n]"), " ").trim().take(120)
         require(clean.isNotEmpty()) { "empty search" }
-        val request = YoutubeDLRequest("ytsearch${limit.coerceIn(1, 20)}:$clean")
+        val args = listOf(
+            "ytsearch${limit.coerceIn(1, 20)}:$clean",
+            "--flat-playlist", "--print", "%()j", "--verbose", "--socket-timeout", socketTimeout.toString(),
+        )
+        val request = YoutubeDLRequest(args[0])
             .addOption("--flat-playlist")
-            .addOption("--dump-single-json")
-            .addOption("--skip-download")
-            .addOption("--no-warnings")
-            .addOption("--socket-timeout", 20)
-        return YoutubeDL.getInstance().execute(request, processId, null).out
+            .addOption("--print", "%()j")
+            .addOption("--verbose")
+            .addOption("--socket-timeout", socketTimeout)
+        val started = System.nanoTime()
+        fun elapsed() = (System.nanoTime() - started) / 1_000_000
+        var firstOutput: Long? = null
+        var timedOut = false
+        val stopper = Runnable {
+            timedOut = true
+            YoutubeDL.destroyProcessById(processId)
+        }
+        main.postDelayed(stopper, overallTimeoutMs)
+        val base = mapOf("args" to args, "ytdlpVersion" to YoutubeDL.version(appContext))
+        try {
+            val response = YoutubeDL.getInstance().execute(request, processId) { _, _, _ ->
+                if (firstOutput == null) firstOutput = elapsed()
+            }
+            return base + mapOf(
+                "ok" to true, "exitCode" to response.exitCode, "command" to response.command.drop(1), "out" to response.out, "err" to tail(response.err),
+                "firstOutputMs" to firstOutput, "exitMs" to elapsed(), "timedOut" to false,
+            )
+        } catch (e: YoutubeDL.CanceledException) {
+            if (!timedOut) throw e
+            return base + mapOf("ok" to false, "out" to "", "err" to "", "firstOutputMs" to firstOutput, "exitMs" to elapsed(), "timedOut" to true)
+        } catch (e: YoutubeDLException) {
+            return base + mapOf(
+                "ok" to false, "out" to "", "err" to tail(e.message ?: e.toString()),
+                "firstOutputMs" to firstOutput, "exitMs" to elapsed(), "timedOut" to timedOut,
+            )
+        } finally {
+            main.removeCallbacks(stopper)
+        }
     }
+
+    /** The last 32 KB of yt-dlp's stderr (the ERROR line is at the end). */
+    private fun tail(s: String) = if (s.length <= 32_768) s else s.substring(s.length - 32_768)
 
     /**
      * One file picked by yt-dlp's [format] selector and [sort] order, saved as `<name>.<ext>` in this
@@ -208,6 +259,8 @@ class VideoBridge private constructor(private val appContext: Context) : MethodC
                 main.post { result.error("cancelled", "cancelled", null) }
             } catch (e: FrameOcr.Cancelled) {
                 main.post { result.error("cancelled", "cancelled", null) }
+            } catch (e: InitFailed) {
+                main.post { result.error("init", e.message ?: "the video engine couldn't start", null) }
             } catch (e: YoutubeDLException) {
                 main.post { result.error("ytdlp", e.message ?: e.toString(), null) }
             } catch (e: Throwable) {

@@ -23,6 +23,7 @@ import 'ui/recipe_detail_screen.dart';
 import 'ui/recipes_list_screen.dart';
 import 'ui/imports_screen.dart';
 import 'ui/settings_backup.dart';
+import 'ui/settings_diagnostics.dart';
 import 'ui/settings_preferences.dart';
 import 'ui/settings_screen.dart';
 import 'ui/settings_updates.dart';
@@ -100,6 +101,11 @@ final router = GoRouter(
                   builder: (_, _) => const SettingsScreen(),
                   routes: [
                     GoRoute(parentNavigatorKey: _rootKey, path: 'backup', builder: (_, _) => const BackupScreen()),
+                    GoRoute(
+                      parentNavigatorKey: _rootKey,
+                      path: 'diagnostics',
+                      builder: (_, _) => const DiagnosticsScreen(),
+                    ),
                     GoRoute(
                       parentNavigatorKey: _rootKey,
                       path: 'preferences',
