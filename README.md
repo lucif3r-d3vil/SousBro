@@ -17,9 +17,10 @@
 SousBro is a free, open-source recipe saver for Android. Share a link from a food blog, YouTube or
 Instagram, and SousBro turns it into a clean, structured recipe that lives on your phone.
 
-> **Status: preview.** Importing, reviewing, editing and translating recipes work today: get
-> [SousBro 0.2.0](https://github.com/lucif3r-d3vil/SousBro/releases/tag/v0.2.0). Scaling,
-> cookbooks, cook mode and meal planning are on the [roadmap](#roadmap).
+> **Status: preview.** Importing, reviewing, editing and translating recipes, cook mode with timers,
+> scaling, the meal plan and the grocery list work today: get
+> [SousBro 0.3.0](https://github.com/lucif3r-d3vil/SousBro/releases/tag/v0.3.0). Cookbooks and
+> backup are on the [roadmap](#roadmap).
 
 ## Why SousBro
 
@@ -57,6 +58,10 @@ Instagram, and SousBro turns it into a clean, structured recipe that lives on yo
   ranges ("2-3 cloves") and Indian kitchen measures (katori, pinch). The original line is always kept.
 - **Your recipe list** with search across titles and ingredients, and a recipe page that always shows
   the source link and the creator.
+- **Cook mode:** big ingredients to tick off, one step per screen, and the screen stays on. Timers
+  are found in the steps and ring in the background, even after the phone restarts.
+- **Scaling and Metric/US:** change servings (½× to 10×) with easy fractions, "to taste" lines left
+  alone, and switch units, oven temperatures included. The saved recipe never changes.
 - **Meal plan:** a Monday-to-Sunday week (swipe between weeks) with Breakfast, Lunch, Dinner and
   Snack. Add recipes with their own servings, or notes like "Leftovers". Move or copy with a long press.
 - **Grocery list** from this week's plan, a date range or chosen recipes. Items are merged and grouped
@@ -88,8 +93,8 @@ retried, then your fallbacks are tried; every attempt is listed in the import's 
 ## Getting started
 
 1. **Install the app.** Download the latest APK from
-   [Releases](https://github.com/lucif3r-d3vil/SousBro/releases/tag/v0.2.0) (currently 0.2.0, a
-   preview; it installs over 0.1.0 and keeps your recipes). Most phones need `app-arm64-v8a-release.apk`. The release notes list the signing
+   [Releases](https://github.com/lucif3r-d3vil/SousBro/releases/tag/v0.3.0) (currently 0.3.0, a
+   preview; it installs over earlier versions and keeps your recipes). Most phones need `app-arm64-v8a-release.apk`. The release notes list the signing
    certificate's SHA-256 so you can verify it. Or [build it from source](#build-from-source).
 2. **Get a free Gemini API key** at [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
    You only need it for pages without recipe data and for videos.
@@ -136,7 +141,9 @@ no SousBro servers.
 ## Roadmap
 
 - Cookbooks and tags
+- Backup and export of your recipes (they live only on your phone for now)
 - Image and text import
+- Household sharing and a home-screen widget
 - F-Droid
 
 See [docs/BACKLOG.md](docs/BACKLOG.md) for details.
