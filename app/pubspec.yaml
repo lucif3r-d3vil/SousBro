@@ -1,7 +1,7 @@
 name: sousbro
 description: "SousBro: save, organize and cook recipes from any link."
 publish_to: 'none'
-version: 0.7.0+7
+version: 0.8.0+8
 
 environment:
   sdk: ^3.13.7
