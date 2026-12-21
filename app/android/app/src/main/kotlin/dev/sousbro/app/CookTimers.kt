@@ -90,7 +90,7 @@ object CookTimers {
 
     fun notificationId(id: String) = 5000 + (id.hashCode() and 0xffff)
 
-    private fun schedule(ctx: Context, id: String, atMillis: Long, title: String, text: String, recipeId: String) {
+    fun schedule(ctx: Context, id: String, atMillis: Long, title: String, text: String, recipeId: String) {
         val pending = PendingIntent.getBroadcast(
             ctx,
             requestCode(id),
@@ -136,9 +136,7 @@ object CookTimers {
         )
     }
 
-    @Suppress("DEPRECATION")
     fun showDone(ctx: Context, id: String, title: String, text: String, recipeId: String) {
-        ensureChannel(ctx)
         val open = PendingIntent.getActivity(
             ctx,
             requestCode(id),
@@ -146,6 +144,14 @@ object CookTimers {
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+            .notify(notificationId(id), notification(ctx, title, text, open))
+    }
+
+    /** An alarm-style notification on the cook timers channel. */
+    @Suppress("DEPRECATION")
+    fun notification(ctx: Context, title: String, text: String, open: PendingIntent): Notification {
+        ensureChannel(ctx)
         val builder =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 Notification.Builder(ctx, CHANNEL_ID)
@@ -154,7 +160,7 @@ object CookTimers {
                     .setPriority(Notification.PRIORITY_HIGH)
                     .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
             }
-        val notification = builder
+        return builder
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(title)
             .setContentText(text)
@@ -162,7 +168,6 @@ object CookTimers {
             .setAutoCancel(true)
             .setContentIntent(open)
             .build()
-        (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(notificationId(id), notification)
     }
 }
 

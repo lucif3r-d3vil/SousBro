@@ -91,7 +91,65 @@ class RecipeTranslations extends Table {
   Set<Column> get primaryKey => {recipeId, lang};
 }
 
-@DriftDatabase(tables: [Recipes, IngredientGroups, Ingredients, Steps, RecipeTranslations])
+/// v4: a planned meal on a day (local-only). Either a recipe or free text ([note]). Entries of
+/// a soft-deleted recipe are hidden (Undo brings them back) and go with it when it's purged.
+@DataClassName('PlanEntryRow')
+@TableIndex(name: 'meal_plan_entries_day', columns: {#day})
+class MealPlanEntries extends Table {
+  TextColumn get id => text()();
+  TextColumn get day => text()(); // yyyy-MM-dd, the local date
+  TextColumn get slot => text()(); // MealSlot.name
+  IntColumn get position => integer()();
+  TextColumn get recipeId => text().nullable().references(Recipes, #id, onDelete: KeyAction.cascade)();
+  TextColumn get note => text().nullable()();
+  RealColumn get servings => real().nullable()();
+  DateTimeColumn get createdAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// v4: the grocery list (one list, local-only). Generated items are replaced on regenerate;
+/// manual ones stay.
+@DataClassName('GroceryRow')
+class GroceryItems extends Table {
+  TextColumn get id => text()();
+  TextColumn get name => text()();
+  TextColumn get key => text()(); // normalizeName(name)
+  TextColumn get aisle => text()(); // Aisle.name
+  TextColumn get amount => text().nullable()();
+  BoolColumn get checked => boolean().withDefault(const Constant(false))();
+  BoolColumn get manual => boolean().withDefault(const Constant(false))();
+  TextColumn get sources => text().withDefault(const Constant('[]'))(); // JSON [{id, title}]
+  IntColumn get position => integer()();
+  DateTimeColumn get createdAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// v4: aisles the user picked for items, by normalized name. Used for every later list.
+@DataClassName('AisleOverrideRow')
+class AisleOverrides extends Table {
+  TextColumn get key => text()();
+  TextColumn get aisle => text()();
+
+  @override
+  Set<Column> get primaryKey => {key};
+}
+
+@DriftDatabase(
+  tables: [
+    Recipes,
+    IngredientGroups,
+    Ingredients,
+    Steps,
+    RecipeTranslations,
+    MealPlanEntries,
+    GroceryItems,
+    AisleOverrides,
+  ],
+)
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _open());
 
@@ -102,7 +160,7 @@ class AppDatabase extends _$AppDatabase {
       driftDatabase(name: 'sousbro', native: const DriftNativeOptions(shareAcrossIsolates: true));
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -120,6 +178,12 @@ class AppDatabase extends _$AppDatabase {
         await m.addColumn(recipes, recipes.imagePath);
       }
       if (from < 3) await m.createTable(recipeTranslations);
+      if (from < 4) {
+        await m.createTable(mealPlanEntries);
+        await m.createIndex(mealPlanEntriesDay);
+        await m.createTable(groceryItems);
+        await m.createTable(aisleOverrides);
+      }
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA busy_timeout = 5000');

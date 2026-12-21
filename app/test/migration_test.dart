@@ -2,10 +2,14 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift_dev/api/migrations_native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sousbro/data/db/database.dart';
+import 'package:sousbro/data/db/plan_queries.dart';
+import 'package:sousbro/grocery/aisles.dart';
+import 'package:sousbro/plan/meal_plan.dart';
 
 import 'generated_migrations/schema.dart';
 import 'generated_migrations/schema_v1.dart' as v1;
 import 'generated_migrations/schema_v2.dart' as v2;
+import 'generated_migrations/schema_v3.dart' as v3;
 
 void main() {
   late SchemaVerifier verifier;
@@ -98,6 +102,79 @@ void main() {
     expect(r.steps.single.text, 'Rinse the poha.');
     expect(await db.getTranslations('r2'), isEmpty);
     expect((await db.watchRecipes(query: 'poha').first).single.id, 'r2');
+    await db.close();
+  });
+
+  test('v1, v2, v3 -> v4 match the v4 schema', () async {
+    for (final from in [1, 2, 3]) {
+      final connection = await verifier.startAt(from);
+      final db = AppDatabase(connection);
+      await verifier.migrateAndValidate(db, 4);
+      await db.close();
+    }
+  });
+
+  test('v1 -> v4 keeps a v1 recipe', () async {
+    final schema = await verifier.schemaAt(1);
+    final old = v1.DatabaseAtV1(schema.newConnection());
+    await old.customStatement(
+      "INSERT INTO recipes (id, title, tags, diet, created_at, updated_at) "
+      "VALUES ('r1', 'Old dal', '[]', '[]', '2026-01-02T03:04:05.000Z', '2026-01-02T03:04:05.000Z')",
+    );
+    await old.close();
+    final db = AppDatabase(schema.newConnection());
+    expect((await db.getRecipe('r1'))!.title, 'Old dal');
+    expect(await db.watchPlan('2026-01-01', '2026-12-31').first, isEmpty);
+    await db.close();
+  });
+
+  test('v3 -> v4 keeps recipes, translations and search; plan and list start empty and work', () async {
+    final schema = await verifier.schemaAt(3);
+    final old = v3.DatabaseAtV3(schema.newConnection());
+    await old.customStatement(
+      "INSERT INTO recipes (id, title, servings, tags, diet, source_url, extraction_method, created_at, updated_at) "
+      "VALUES ('r3', 'Misal', 4, '[]', '[]', 'https://site.example/misal', 'schema', "
+      "'2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z')",
+    );
+    await old.customStatement(
+      "INSERT INTO ingredient_groups (id, recipe_id, position, name) VALUES (1, 'r3', 0, NULL)",
+    );
+    await old.customStatement(
+      "INSERT INTO ingredients (group_id, position, raw, quantity, unit, item) "
+      "VALUES (1, 0, '2 cups matki sprouts', 2.0, 'cup', 'matki sprouts')",
+    );
+    await old.customStatement(
+      "INSERT INTO recipe_translations (recipe_id, lang, payload, search_title, search_ingredients, prompt_version, "
+      "created_at) VALUES ('r3', 'mr', '{\"lang\":\"mr\",\"title\":\"मिसळ\",\"groups\":[],\"ingredients\":[],"
+      "\"steps\":[],\"source_hash\":\"h\",\"prompt_version\":\"t1\",\"created_at\":\"2026-06-02T00:00:00.000Z\"}', "
+      "'मिसळ', '', 't1', "
+      "'2026-06-02T00:00:00.000Z')",
+    );
+    await old.customStatement(
+      "CREATE VIRTUAL TABLE recipe_search USING fts5("
+      "recipe_id UNINDEXED, title, ingredients, tokenize = 'unicode61 remove_diacritics 2')",
+    );
+    await old.customStatement(
+      "INSERT INTO recipe_search (recipe_id, title, ingredients) VALUES ('r3', 'Misal', 'matki')",
+    );
+    await old.close();
+
+    final db = AppDatabase(schema.newConnection());
+    final r = (await db.getRecipe('r3'))!;
+    expect(r.title, 'Misal');
+    expect(r.servings, 4);
+    expect(r.ingredientGroups.single.items.single.raw, '2 cups matki sprouts');
+    expect((await db.getTranslations('r3')).single.lang, 'mr');
+    expect((await db.watchRecipes(query: 'misal').first).single.id, 'r3');
+    expect(await db.watchGrocery().first, isEmpty);
+    expect(await db.aisleOverrideMap(), isEmpty);
+
+    await db.addPlanEntry(day: '2026-12-21', slot: MealSlot.dinner, recipeId: 'r3', servings: 8);
+    final entry = (await db.watchPlan('2026-12-21', '2026-12-27').first).single;
+    expect((entry.recipeTitle, entry.factor), ('Misal', 2.0));
+    await db.addManualGroceryItem('Matki');
+    await db.moveGroceryItem((await db.watchGrocery().first).single, Aisle.grainsDals);
+    expect(await db.aisleOverrideMap(), {'matki': Aisle.grainsDals});
     await db.close();
   });
 }

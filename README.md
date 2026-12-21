@@ -57,6 +57,11 @@ Instagram, and SousBro turns it into a clean, structured recipe that lives on yo
   ranges ("2-3 cloves") and Indian kitchen measures (katori, pinch). The original line is always kept.
 - **Your recipe list** with search across titles and ingredients, and a recipe page that always shows
   the source link and the creator.
+- **Meal plan:** a Monday-to-Sunday week (swipe between weeks) with Breakfast, Lunch, Dinner and
+  Snack. Add recipes with their own servings, or notes like "Leftovers". Move or copy with a long press.
+- **Grocery list** from this week's plan, a date range or chosen recipes. Items are merged and grouped
+  by aisle (Hindi and Marathi names included, such as jeera, haldi and kothimbir), pantry staples are
+  left out, and the list can be shared as plain text, for example to WhatsApp.
 - **A "check this import" hint** on anything the AI read, so you know to double-check it.
 - **Honest failures.** Login walls, paywalls, private or age-restricted videos and bot checks are
   reported as such. SousBro never tries to get around them.
@@ -75,7 +80,7 @@ link ─► clean tracking params ─┬─► web page ─► schema.org data? 
 ```
 
 Quantities and units always come from SousBro's own rule-based parser, never from the AI, so scaling
-(coming soon) works on numbers you can trust. Videos are read with
+works on numbers you can trust. Videos are read with
 [yt-dlp](https://github.com/yt-dlp/yt-dlp) on the phone. Clips and audio are sent to Gemini's API and
 deleted right after. Other AI providers get the caption (and OCR text) only. Busy providers are
 retried, then your fallbacks are tried; every attempt is listed in the import's Details.
@@ -130,10 +135,7 @@ no SousBro servers.
 
 ## Roadmap
 
-- Cookbooks, tags, scaling and a metric/US toggle
-- Cook mode with step timers
-- Meal planner and a merged grocery list
-- Instagram login, for reels that need you to be signed in
+- Cookbooks and tags
 - Image and text import
 - F-Droid
 

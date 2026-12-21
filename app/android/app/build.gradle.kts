@@ -103,4 +103,6 @@ val tesseract4androidVersion = "4.9.0"
 dependencies {
     implementation("io.github.junkfood02.youtubedl-android:library:$youtubedlAndroidVersion")
     implementation("cz.adaptech.tesseract4android:tesseract4android:$tesseract4androidVersion")
+    // JVM unit tests (./gradlew testDebugUnitTest); not shipped in the APK.
+    testImplementation("junit:junit:4.13.2")
 }

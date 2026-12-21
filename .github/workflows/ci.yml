@@ -25,3 +25,12 @@ jobs:
       - run: dart run build_runner build --delete-conflicting-outputs
       - run: flutter analyze
       - run: flutter test
+      # Android JVM unit tests (Kotlin logic such as BootReschedule). --config-only writes the
+      # Gradle settings (local.properties) without building an APK.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: flutter build apk --config-only
+      - run: ./gradlew :app:testDebugUnitTest --no-daemon
+        working-directory: app/android

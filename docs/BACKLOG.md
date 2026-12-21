@@ -4,8 +4,6 @@ Not scheduled yet. Move an item into a phase (CLAUDE.md "Roadmap") when it's pic
 
 ## Next
 
-- **Instagram login:** a WebView sign-in with the user's own account, so login-walled reels and
-  posts can be read. Until then they end as `blocked` with "Instagram login is coming soon".
 - **Image and text import:** share a photo or pasted text of a recipe (Phase 0).
 - **F-Droid:** build recipe with `--dart-define=SOUSBRO_FDROID=true` (yt-dlp auto-update off by
   default; F-Droid will likely flag NonFreeNet for the GitHub update check, as it does for Seal).
@@ -14,11 +12,12 @@ Not scheduled yet. Move an item into a phase (CLAUDE.md "Roadmap") when it's pic
 
 ## Later (Phase 1 and 2)
 
-- Cookbooks, tag filters, scaler, metric/US toggle.
-- Cook mode with timers and the screen kept on.
-- Meal planner and a merged grocery list.
+- Cookbooks, tag filters.
 
 ## Dropped
+
+- **Instagram login:** no in-app sign-in. Restricted reels end as `blocked` with "This reel is
+  restricted by Instagram and can't be imported. Try pasting the recipe text instead."
 
 - **Sync:** SousBro is standalone only. Deleted recipes are tombstoned for 30 days, then purged on app start.
 

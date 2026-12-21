@@ -62,6 +62,10 @@ const maxAudioBytes = 300 * 1024 * 1024;
 const maxLlmTextChars = 20000;
 const minCaptionIngredientLines = 3;
 
+/// A restricted Instagram reel (login wall, private, age). SousBro never signs in to Instagram.
+const instagramRestrictedMessage =
+    "This reel is restricted by Instagram and can't be imported. Try pasting the recipe text instead.";
+
 /// Leading bullets, emoji and other symbols on caption lines ("🧄 2 cloves garlic").
 final _leadSymbols = RegExp(r'^[^\p{L}\p{N}_]+', unicode: true);
 
@@ -359,6 +363,9 @@ class VideoImporter {
 
   ResultBlocked _blocked(String url, VideoPlatform platform, Restriction r, String detail) {
     final name = platform.label;
+    if (platform == VideoPlatform.instagram && r != Restriction.rateLimit) {
+      return ResultBlocked(url, null, '${r.name}: $detail', message: instagramRestrictedMessage);
+    }
     final what = switch (r) {
       Restriction.private => 'This $name video is private.',
       Restriction.age => 'This $name video is age-restricted.',
@@ -366,9 +373,8 @@ class VideoImporter {
       Restriction.rateLimit => '$name is limiting requests right now. Try again in a few minutes.',
       Restriction.login => '$name requires a login to see this video.',
     };
-    final next = switch ((platform, r)) {
-      (_, Restriction.rateLimit) => '',
-      (VideoPlatform.instagram, _) => ' Instagram login is coming soon.',
+    final next = switch (r) {
+      Restriction.rateLimit => '',
       _ => " SousBro doesn't try to get around that.",
     };
     return ResultBlocked(url, null, '${r.name}: $detail', message: '$what$next');

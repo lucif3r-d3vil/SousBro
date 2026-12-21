@@ -9,6 +9,8 @@
     <!-- Cook timers ring on time ("Alarms & reminders", user-granted on Android 12+). Not
          USE_EXACT_ALARM: that one is for alarm-clock apps. -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- Alarms don't survive a reboot: BootReceiver sets saved cook timers again. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <application
         android:label="SousBro"
         android:name="${applicationName}"
@@ -49,6 +51,14 @@
         <receiver
             android:name=".CookTimerReceiver"
             android:exported="false" />
+        <!-- After a reboot: reschedules saved cook timers, drops the ones that ran out. -->
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+            </intent-filter>
+        </receiver>
         <!-- Share-to-import: no window (Theme.NoDisplay). It hands the link to ImportForegroundService,
              shows a Toast and finishes at once; progress and the result are notifications. -->
         <activity

@@ -7,6 +7,9 @@ import 'package:go_router/go_router.dart';
 import 'theme/app_theme.dart';
 import 'theme/brand.dart';
 import 'ui/cook/cook_mode_screen.dart';
+import 'ui/grocery/grocery_screen.dart';
+import 'ui/home_shell.dart';
+import 'ui/plan/plan_screen.dart';
 import 'ui/editor/edit_recipe_route.dart';
 import 'ui/import_result_screen.dart';
 import 'ui/recipe_detail_screen.dart';
@@ -14,37 +17,62 @@ import 'ui/recipes_list_screen.dart';
 import 'ui/imports_screen.dart';
 import 'ui/settings_screen.dart';
 
+final _rootKey = GlobalKey<NavigatorState>();
+
 /// `sousbro://open/<path>` links arrive here as `/<path>` (see AndroidManifest). Import
-/// notifications open `/import/<id>`.
+/// notifications open `/import/<id>`. Recipes, Plan and Groceries are tabs; every other screen
+/// opens over the tabs (root navigator) and goes back to the tab it came from.
 final router = GoRouter(
+  navigatorKey: _rootKey,
   routes: [
-    GoRoute(
-      path: '/',
-      builder: (_, _) => const RecipesListScreen(),
-      routes: [
-        GoRoute(
-          path: 'recipe/:id',
-          builder: (_, state) => RecipeDetailScreen(recipeId: state.pathParameters['id']!),
+    StatefulShellRoute.indexedStack(
+      builder: (_, _, shell) => HomeShell(shell: shell),
+      branches: [
+        StatefulShellBranch(
           routes: [
             GoRoute(
-              path: 'edit',
-              builder: (_, state) => EditRecipeRoute(recipeId: state.pathParameters['id']!),
-            ),
-            // Cook mode; `?lang=` picks the translation to cook from. Timer notifications open it.
-            GoRoute(
-              path: 'cook',
-              builder: (_, state) =>
-                  CookModeScreen(recipeId: state.pathParameters['id']!, lang: state.uri.queryParameters['lang']),
+              path: '/',
+              builder: (_, _) => const RecipesListScreen(),
+              routes: [
+                GoRoute(
+                  parentNavigatorKey: _rootKey,
+                  path: 'recipe/:id',
+                  builder: (_, state) => RecipeDetailScreen(recipeId: state.pathParameters['id']!),
+                  routes: [
+                    GoRoute(
+                      parentNavigatorKey: _rootKey,
+                      path: 'edit',
+                      builder: (_, state) => EditRecipeRoute(recipeId: state.pathParameters['id']!),
+                    ),
+                    // Cook mode; `?lang=` picks the translation to cook from. Timer notifications open it.
+                    GoRoute(
+                      parentNavigatorKey: _rootKey,
+                      path: 'cook',
+                      builder: (_, state) => CookModeScreen(
+                        recipeId: state.pathParameters['id']!,
+                        lang: state.uri.queryParameters['lang'],
+                      ),
+                    ),
+                  ],
+                ),
+                // A finished background import (shared or pasted): review editor or error.
+                GoRoute(
+                  parentNavigatorKey: _rootKey,
+                  path: 'import/:id',
+                  builder: (_, state) => ImportResultScreen(importId: state.pathParameters['id']!),
+                ),
+                GoRoute(parentNavigatorKey: _rootKey, path: 'imports', builder: (_, _) => const ImportsScreen()),
+                GoRoute(parentNavigatorKey: _rootKey, path: 'settings', builder: (_, _) => const SettingsScreen()),
+              ],
             ),
           ],
         ),
-        // A finished background import (shared or pasted): review editor or error.
-        GoRoute(
-          path: 'import/:id',
-          builder: (_, state) => ImportResultScreen(importId: state.pathParameters['id']!),
+        StatefulShellBranch(
+          routes: [GoRoute(path: '/plan', builder: (_, _) => const PlanScreen())],
         ),
-        GoRoute(path: 'imports', builder: (_, _) => const ImportsScreen()),
-        GoRoute(path: 'settings', builder: (_, _) => const SettingsScreen()),
+        StatefulShellBranch(
+          routes: [GoRoute(path: '/groceries', builder: (_, _) => const GroceryScreen())],
+        ),
       ],
     ),
   ],
