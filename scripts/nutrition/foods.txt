@@ -4,7 +4,8 @@
 # food for something USDA does not list (the app shows "matched to: <description>").
 # Synonyms: comma-separated English, Hindi and Marathi names (romanised or Devanagari).
 # Overrides: comma-separated portion=grams that replace or add USDA portion weights (Indian sizes),
-# and ml=grams per ml where USDA gives no volume measure.
+# ml=grams per ml where USDA gives no volume measure, label=short text for "matched to", and
+# removed=always (strained out, e.g. tea leaves) or removed=whole (whole spices taken out before eating).
 # Regenerate the asset with: python3 scripts/nutrition/build_nutrition.py
 onion|sr:170000|Onions, raw|red onion,white onion,pyaz,pyaaz,kanda,प्याज,कांदा
 spring onion|sr:170005|Onions, spring or scallions (includes tops and bulb), raw|scallion,green onion,hara pyaz,kanda paat,पातीचा कांदा
@@ -233,7 +234,7 @@ sour cream|sr:171257|Cream, sour, cultured
 butter|sr:173410|Butter, salted|salted butter,makhan,loni,लोणी,मक्खन
 unsalted butter|sr:173430|Butter, without salt|white butter
 ghee|sr:171314|Butter, Clarified butter (ghee)|clarified butter,toop,tup,साजूक तूप,तूप,घी|ml=0.91
-paneer|fn:2705740|Cheese, paneer|cottage cheese,पनीर
+paneer|~sr:172223|Cheese, fresh, queso fresco|cottage cheese,पनीर|label=queso fresco
 khoya|~sr:173454|Milk, dry, whole, without added vitamin D|mawa,khoa,khava,खवा,मावा
 milk powder|sr:173454|Milk, dry, whole, without added vitamin D|dry milk,powdered milk
 condensed milk|sr:171275|Milk, canned, condensed, sweetened|sweetened condensed milk,milkmaid
@@ -330,9 +331,9 @@ dried red chilli|~sr:170932|Spices, pepper, red or cayenne|whole red chilli,dry 
 garam masala|~sr:170924|Spices, curry powder|गरम मसाला
 curry powder|sr:170924|Spices, curry powder|sambar powder,pav bhaji masala,chole masala,biryani masala,goda masala,kitchen king,chaat masala,rasam powder
 cardamom|sr:170919|Spices, cardamom|elaichi,veldoda,green cardamom,cardamom powder,वेलची,इलायची|piece=0.2
-clove spice|sr:171321|Spices, cloves, ground|laung,lavang,लवंग|piece=0.1
-cinnamon|sr:171320|Spices, cinnamon, ground|dalchini,cinnamon stick,दालचिनी|stick=2.6,inch=1
-bay leaf|sr:170917|Spices, bay leaf|tej patta,tamalpatra,तमालपत्र,तेज पत्ता|piece=0.2,leaf=0.2
+clove spice|sr:171321|Spices, cloves, ground|clove,laung,lavang,लवंग|clove=0.1,piece=0.1,removed=whole
+cinnamon|sr:171320|Spices, cinnamon, ground|dalchini,cinnamon stick,दालचिनी|stick=2.6,inch=1,removed=whole
+bay leaf|sr:170917|Spices, bay leaf|tej patta,tamalpatra,तमालपत्र,तेज पत्ता|piece=0.2,leaf=0.2,removed=whole
 nutmeg|sr:171326|Spices, nutmeg, ground|jaiphal
 mace|sr:170927|Spices, mace, ground|javitri
 fennel seed|sr:171323|Spices, fennel seed|saunf,badishep,बडीशेप,सौंफ
@@ -341,7 +342,7 @@ kasuri methi|~sr:171324|Spices, fenugreek seed|dried fenugreek leaf,kasoori meth
 mustard seed|sr:170929|Spices, mustard seed, ground|rai,mohari,sarson seed,mustard,मोहरी,राई
 ajwain|~sr:170918|Spices, caraway seed|carom seed,ova,owa,ओवा,अजवाइन
 caraway seed|sr:170918|Spices, caraway seed
-star anise|~sr:171316|Spices, anise seed|chakri phool,badiyan
+star anise|~sr:171316|Spices, anise seed|chakri phool,badiyan|removed=whole
 anise seed|sr:171316|Spices, anise seed
 saffron|sr:170934|Spices, saffron|kesar,केसर
 dry ginger powder|sr:170926|Spices, ginger, ground|sonth,saunth,sunth,ground ginger,ginger powder
@@ -382,7 +383,7 @@ rum|sr:174817|Alcoholic beverage, distilled, rum, 80 proof
 coffee|sr:171890|Beverages, coffee, brewed, prepared with tap water|brewed coffee
 instant coffee|sr:171893|Beverages, coffee, instant, regular, powder|coffee powder
 tea|sr:173227|Beverages, tea, black, brewed, prepared with tap water|chai,brewed tea
-tea leaf|~sr:173230|Beverages, tea, instant, unsweetened, powder|tea powder,chai patti|ml=0.4
+tea leaf|~sr:173230|Beverages, tea, instant, unsweetened, powder|tea powder,chai patti,tea leaves|ml=0.4,removed=always
 boiled egg|sr:173424|Egg, whole, cooked, hard-boiled|cooked egg,hard boiled egg,hard-boiled egg,ubla anda|piece=50
 cooked chicken|sr:171477|Chicken, broilers or fryers, breast, meat only, cooked, roasted|shredded chicken,roast chicken,leftover chicken,grilled chicken
 mixed vegetable|sr:170471|Vegetables, mixed, frozen, unprepared|frozen mixed vegetable,mixed veg,mix veg|ml=0.57

@@ -29,7 +29,14 @@ class NutritionResolver {
     return (ai, ai == null ? MatchSource.none : MatchSource.ai);
   }
 
-  Food? foodFor(Ingredient i) => resolve(i.item).$1;
+  /// The name to match for [i]. "4 whole cloves" parses as unit clove, item "whole": with no
+  /// food of its own, a line counted in cloves means the spice.
+  String nameFor(Ingredient i) {
+    if (i.unit == 'clove' && resolve(i.item).$1 == null) return 'clove';
+    return i.item;
+  }
+
+  Food? foodFor(Ingredient i) => resolve(nameFor(i)).$1;
 
   RecipeEstimate estimate(Recipe r, {double factor = 1}) => estimateRecipe(r, foodFor, factor: factor);
 
@@ -37,6 +44,7 @@ class NutritionResolver {
   /// that counts (not "to taste", not a pinch).
   List<String> unmatchedNames(Recipe r) => [
     for (final l in estimateRecipe(r, foodFor).lines)
-      if (l.status == LineStatus.unmatched && !matches.containsKey(nutritionKey(l.ingredient.item))) l.ingredient.item,
+      if (l.status == LineStatus.unmatched && !matches.containsKey(nutritionKey(nameFor(l.ingredient))))
+        nameFor(l.ingredient),
   ];
 }
