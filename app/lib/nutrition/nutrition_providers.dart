@@ -5,6 +5,7 @@ import '../data/recipe.dart';
 import '../import/llm/ai_chain.dart';
 import '../providers.dart';
 import 'ai_match.dart';
+import 'estimate.dart';
 import 'foods.dart';
 import 'resolver.dart';
 
@@ -62,6 +63,14 @@ class AiMatchRunner {
   Future<void> run(Recipe r) async {
     if (!ref.read(showNutritionProvider) || !ref.read(nutritionAiMatchProvider)) return;
     if (!_tried.add(r.id)) return;
+    try {
+      await _run(r);
+    } catch (_) {
+      // Best effort: the estimate works without it, and the user can pick matches by hand.
+    }
+  }
+
+  Future<void> _run(Recipe r) async {
     final table = await ref.read(foodTableProvider.future);
     final db = ref.read(databaseProvider);
     final names = [for (final g in r.ingredientGroups) ...g.items.map((i) => i.item)];
@@ -77,5 +86,29 @@ class AiMatchRunner {
     }
   }
 }
+
+final _ingredientsByRecipeProvider = StreamProvider<Map<String, ({double? servings, List<Ingredient> items})>>(
+  (ref) => ref.watch(databaseProvider).watchIngredientsByRecipe(),
+);
+
+/// A light recipe with just what an estimate needs.
+Recipe estimateRecipeFor(String id, ({double? servings, List<Ingredient> items}) data) => Recipe(
+  id: id,
+  title: '',
+  servings: data.servings,
+  ingredientGroups: [IngredientGroup(items: data.items)],
+  createdAt: DateTime.utc(2000),
+  updatedAt: DateTime.utc(2000),
+);
+
+/// Every live recipe's estimate at scale 1, by id (empty while loading or with nutrition off).
+/// Recipes are matched offline and with stored matches only: no AI call from here.
+final recipeEstimatesProvider = Provider<Map<String, RecipeEstimate>>((ref) {
+  if (!ref.watch(showNutritionProvider)) return const {};
+  final resolver = ref.watch(nutritionResolverProvider);
+  final data = ref.watch(_ingredientsByRecipeProvider).value;
+  if (resolver == null || data == null) return const {};
+  return {for (final e in data.entries) e.key: resolver.estimate(estimateRecipeFor(e.key, e.value))};
+});
 
 final aiMatchRunnerProvider = Provider<AiMatchRunner>(AiMatchRunner.new);

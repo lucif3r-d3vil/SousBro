@@ -8,9 +8,11 @@ import 'package:sousbro/data/db/database.dart' show NutritionMatchRow;
 import 'package:sousbro/data/recipe.dart';
 import 'package:sousbro/import/ingredients.dart';
 import 'package:sousbro/import/llm/client.dart';
+import 'package:sousbro/plan/meal_plan.dart';
 import 'package:sousbro/nutrition/ai_match.dart';
 import 'package:sousbro/nutrition/estimate.dart';
 import 'package:sousbro/nutrition/foods.dart';
+import 'package:sousbro/nutrition/plan_nutrition.dart';
 import 'package:sousbro/nutrition/resolver.dart';
 
 class FakeChat implements ChatJsonClient {
@@ -275,6 +277,51 @@ void main() {
         {'kcal': 1},
       ]);
       await expectLater(pickMatches(bad, items), throwsA(isA<MatchError>()));
+    });
+  });
+
+  group('meal plan', () {
+    final resolver = NutritionResolver(table, const {});
+    final estimates = {
+      'dal': resolver.estimate(recipe(['200 g toor dal', '2 tbsp ghee'], servings: 4)),
+      'mystery': resolver.estimate(recipe(['1 tsp kokum', '2 tbsp mystery paste'])),
+      'multi': resolver.estimate(recipe(['100 g paneer'], servings: null)),
+    };
+    PlanEntry entry(String? recipeId, {double? recipeServings, double? servings, String? note}) => PlanEntry(
+      id: '${recipeId ?? note}',
+      day: '2026-12-21',
+      slot: MealSlot.values.first,
+      position: 0,
+      recipeId: recipeId,
+      recipeServings: recipeServings,
+      servings: servings,
+      note: note,
+    );
+
+    test("an entry uses its own servings; notes and recipes without enough data don't count", () {
+      final dal = estimates['dal']!.total;
+      expect(entryMacros(entry('dal', recipeServings: 4, servings: 2), estimates)!.kcal, closeTo(dal.kcal / 2, 1e-9));
+      expect(entryMacros(entry('dal', recipeServings: 4), estimates)!.kcal, closeTo(dal.kcal, 1e-9));
+      // A recipe without servings: the entry's servings are a multiplier.
+      expect(
+        entryMacros(entry('multi', servings: 3), estimates)!.kcal,
+        closeTo(food('paneer').per100g.kcal * 3, 1e-9),
+      );
+      expect(entryMacros(entry('mystery'), estimates), isNull);
+      expect(entryMacros(entry(null, note: 'Eat out'), estimates), isNull);
+    });
+
+    test('daily totals add the entries with an estimate and say how many', () {
+      final d = dayNutrition([
+        entry('dal', recipeServings: 4, servings: 1),
+        entry('multi', servings: 1),
+        entry('mystery'),
+        entry(null, note: 'Fruit'),
+      ], estimates);
+      final expected = estimates['dal']!.total * 0.25 + food('paneer').per100g;
+      expect(d.total.kcal, closeTo(expected.kcal, 1e-9));
+      expect(d.total.protein, closeTo(expected.protein, 1e-9));
+      expect((d.counted, d.recipes), (2, 3));
     });
   });
 }

@@ -3,11 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../data/db/plan_queries.dart';
+import '../../nutrition/nutrition_providers.dart';
+import '../../nutrition/plan_nutrition.dart';
 import '../../plan/meal_plan.dart';
 import '../../plan/plan_dates.dart';
 import '../../plan/plan_providers.dart';
 import '../../providers.dart';
 import '../grocery/grocery_actions.dart';
+import '../nutrition_ui.dart';
 import 'plan_dialogs.dart';
 
 /// Pages around "now": page [_origin] is this week.
@@ -236,8 +239,37 @@ class _DayCard extends ConsumerWidget {
                 ],
                 onAdd: () => _add(context, ref, slot),
               ),
+            _DayNutrition(entries: entries),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// "≈ 1 850 kcal" for the day with the macro split; just the numbers, no targets.
+class _DayNutrition extends ConsumerWidget {
+  const _DayNutrition({required this.entries});
+  final List<PlanEntry> entries;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final d = dayNutrition(entries, ref.watch(recipeEstimatesProvider));
+    if (d.counted == 0) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 8, 12, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '≈ ${formatKcal(d.total.kcal)} kcal'
+            '${d.counted < d.recipes ? ' · ${d.counted} of ${d.recipes} meals with an estimate' : ''}',
+            style: theme.textTheme.titleSmall,
+          ),
+          const SizedBox(height: 4),
+          MacroRow(macros: d.total, fibre: false),
+        ],
       ),
     );
   }
@@ -350,6 +382,7 @@ class _EntryTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final servings = entry.servings;
+    final kcal = entryMacros(entry, ref.watch(recipeEstimatesProvider))?.kcal;
     return InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: entry.isRecipe ? () => context.push('/recipe/${entry.recipeId}') : () => _actions(context, ref),
@@ -376,6 +409,11 @@ class _EntryTile extends ConsumerWidget {
               Padding(
                 padding: const EdgeInsets.only(left: 8),
                 child: Text(servingsLabel(entry.recipeServings, servings), style: theme.textTheme.labelSmall),
+              ),
+            if (kcal != null)
+              Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: Text('≈ ${formatKcal(kcal)} kcal', style: theme.textTheme.labelSmall),
               ),
           ],
         ),

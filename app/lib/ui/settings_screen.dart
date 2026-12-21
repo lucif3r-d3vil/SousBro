@@ -9,6 +9,7 @@ import '../providers.dart';
 import 'settings_appearance.dart';
 import 'settings_backup.dart';
 import 'settings_fallbacks.dart';
+import 'settings_nutrition.dart';
 import 'settings_ocr.dart';
 import 'settings_translate.dart';
 import '../import/video/video_bridge.dart';
@@ -285,6 +286,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             label: const Text('Open app settings'),
           ),
           const Divider(height: 48),
+          const NutritionSettings(),
+          const Divider(height: 48),
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.backup_outlined),
@@ -304,6 +307,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Open-source licenses'),
+            subtitle: const Text('Nutrition data: USDA FoodData Central (public domain)'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => showLicensePage(context: context, applicationName: 'SousBro'),
           ),

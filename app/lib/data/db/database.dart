@@ -400,6 +400,33 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
+  /// Every live recipe's servings and ingredients (for nutrition on cards and in the plan).
+  Stream<Map<String, ({double? servings, List<Ingredient> items})>> watchIngredientsByRecipe() => customSelect(
+    'SELECT r.id, r.servings, i.raw, i.quantity, i.quantity_max, i.unit, i.item, i.note FROM recipes r '
+    'LEFT JOIN ingredient_groups g ON g.recipe_id = r.id LEFT JOIN ingredients i ON i.group_id = g.id '
+    'WHERE r.deleted_at IS NULL ORDER BY r.id, g.position, i.position',
+    readsFrom: {recipes, ingredients, ingredientGroups},
+  ).watch().map((rows) {
+    final out = <String, ({double? servings, List<Ingredient> items})>{};
+    for (final row in rows) {
+      final id = row.read<String>('id');
+      final entry = out.putIfAbsent(id, () => (servings: row.readNullable<double>('servings'), items: <Ingredient>[]));
+      final raw = row.readNullable<String>('raw');
+      if (raw == null) continue;
+      entry.items.add(
+        Ingredient(
+          raw: raw,
+          quantity: row.readNullable<double>('quantity'),
+          quantityMax: row.readNullable<double>('quantity_max'),
+          unit: row.readNullable<String>('unit'),
+          item: row.read<String>('item'),
+          note: row.readNullable<String>('note'),
+        ),
+      );
+    }
+    return out;
+  });
+
   /// Turns user input into a safe FTS5 prefix query: `chick pea` -> `"chick"* "pea"*`.
   static String? ftsQuery(String input) {
     final terms = input

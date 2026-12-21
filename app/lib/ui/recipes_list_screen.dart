@@ -8,10 +8,12 @@ import '../data/diet_mark.dart';
 import '../data/recipe.dart';
 import '../grocery/ingredient_emoji.dart';
 import '../import/import_panel.dart';
+import '../nutrition/nutrition_providers.dart';
 import '../providers.dart';
 import 'imports_screen.dart';
 import '../theme/brand.dart';
 import 'format.dart';
+import 'nutrition_ui.dart';
 import 'recipe_chips.dart';
 import 'recipe_image.dart';
 
@@ -169,6 +171,7 @@ class _RecipeCard extends StatelessWidget {
                         if (source != null) _SmallChip(icon: Icons.link, label: source),
                         if (recipe.sourceAuthor case final author?)
                           _SmallChip(icon: Icons.person_outline, label: author),
+                        _KcalChip(recipeId: recipe.id),
                       ],
                     ),
                   ],
@@ -178,6 +181,24 @@ class _RecipeCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// "≈ 320 kcal / serving": only with enough coverage, and both nutrition switches on.
+class _KcalChip extends ConsumerWidget {
+  const _KcalChip({required this.recipeId});
+  final String recipeId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!ref.watch(showKcalOnCardsProvider)) return const SizedBox.shrink();
+    final e = ref.watch(recipeEstimatesProvider)[recipeId];
+    if (e == null || !e.enough) return const SizedBox.shrink();
+    final per = e.perServing;
+    return _SmallChip(
+      icon: Icons.local_fire_department_outlined,
+      label: per != null ? '≈ ${formatKcal(per.kcal)} kcal / serving' : '≈ ${formatKcal(e.total.kcal)} kcal in all',
     );
   }
 }

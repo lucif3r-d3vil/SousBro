@@ -15,6 +15,7 @@ import '../import/llm/intro.dart';
 import '../import/llm/translate.dart';
 import '../plan/plan_dates.dart';
 import '../plan/plan_providers.dart';
+import '../nutrition/nutrition_providers.dart';
 import '../providers.dart';
 import '../theme/brand.dart';
 import 'cook/scale_controls.dart';
@@ -23,6 +24,7 @@ import 'format.dart';
 import 'plan/plan_dialogs.dart';
 import 'diet_mark_badge.dart';
 import 'ingredient_icon.dart';
+import 'nutrition_ui.dart';
 import 'recipe_chips.dart';
 import 'recipe_image.dart';
 
@@ -338,6 +340,10 @@ class _RecipeViewState extends ConsumerState<_RecipeView> {
                   ScaleControls(recipe: recipe),
                   for (final (gi, g) in r.ingredientGroups.indexed)
                     _IngredientGroupView(group: g, original: recipe.ingredientGroups.elementAtOrNull(gi)),
+                  if (ref.watch(showNutritionProvider)) ...[
+                    const SizedBox(height: 28),
+                    NutritionCard(recipe: recipe, factor: factor),
+                  ],
                 ],
                 if (r.steps.isNotEmpty) ...[
                   const SizedBox(height: 28),
@@ -568,6 +574,7 @@ class _IngredientGroupView extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final showEmojis = ref.watch(showEmojisProvider);
+    final longPress = showEmojis || ref.watch(showNutritionProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -582,7 +589,7 @@ class _IngredientGroupView extends ConsumerWidget {
           () {
             final name = original != null && k < original!.items.length ? original!.items[k].item : i.item;
             return InkWell(
-              onLongPress: showEmojis ? () => editIngredientEmoji(context, ref, name) : null,
+              onLongPress: longPress ? () => ingredientLongPress(context, ref, name) : null,
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Row(

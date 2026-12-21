@@ -123,11 +123,19 @@ class SousBroApp extends ConsumerWidget {
   }
 }
 
+/// Nutrition estimates use a table built from USDA FoodData Central (assets/nutrition).
+const usdaCredit =
+    'Nutrition estimates use data from USDA FoodData Central: Foundation Foods, SR Legacy and '
+    'FNDDS. U.S. Department of Agriculture, Agricultural Research Service. FoodData Central, '
+    'fdc.nal.usda.gov. Public domain (CC0 1.0). SousBro selected and converted the values; '
+    'USDA does not endorse SousBro.';
+
 /// Bundled fonts are OFL: their licenses must ship with the app (shown on the licenses page).
 void registerFontLicenses() {
   LicenseRegistry.addLicense(() async* {
     for (final (name, file) in [('Inter', 'OFL-Inter.txt'), ('Bricolage Grotesque', 'OFL-BricolageGrotesque.txt')]) {
       yield LicenseEntryWithLineBreaks([name], await rootBundle.loadString('assets/fonts/$file'));
     }
+    yield const LicenseEntryWithLineBreaks(['USDA FoodData Central'], usdaCredit);
   });
 }
