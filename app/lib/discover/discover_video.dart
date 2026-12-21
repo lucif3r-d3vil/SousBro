@@ -20,6 +20,7 @@ class DiscoverVideo {
     this.description,
     this.short = false,
     this.rank = 0,
+    this.thumbnail,
   });
 
   /// YouTube's 11-character video id.
@@ -39,31 +40,56 @@ class DiscoverVideo {
 
   String get url => short ? 'https://www.youtube.com/shorts/$id' : 'https://www.youtube.com/watch?v=$id';
 
-  /// Built from the validated id, so the app only ever loads thumbnails from i.ytimg.com.
-  Uri get thumbnailUrl => Uri.https('i.ytimg.com', '/vi/$id/mqdefault.jpg');
+  /// From the search's `thumbnails` (only `https://i.ytimg.com/vi/<id>/…`), else built from
+  /// the validated id: the app never loads a thumbnail from anywhere else.
+  final Uri? thumbnail;
+  Uri get thumbnailUrl => thumbnail ?? Uri.https('i.ytimg.com', '/vi/$id/mqdefault.jpg');
 
   String get channelKey => channelId ?? channel ?? '';
 
   /// One entry of yt-dlp's flat search, or null when it isn't a playable video.
   static DiscoverVideo? fromSearchEntry(Map<String, Object?> e, {required String query, int rank = 0}) {
     final id = e['id'];
-    final title = (e['title'] as String?)?.trim();
+    final rawTitle = e['title'];
+    final title = rawTitle is String ? rawTitle.trim() : null;
     if (id is! String || !_videoId.hasMatch(id) || title == null || title.isEmpty) return null;
     final live = e['live_status'];
     if (live == 'is_live' || live == 'is_upcoming') return null;
-    final url = e['url'] as String? ?? '';
+    String? str(String key) => e[key] is String && (e[key] as String).isNotEmpty ? e[key] as String : null;
+    final url = str('url') ?? '';
     final duration = e['duration'];
     return DiscoverVideo(
       id: id,
       title: title,
-      channel: (e['channel'] ?? e['uploader']) as String?,
-      channelId: (e['channel_id'] ?? e['uploader_id']) as String?,
-      durationSec: duration is num ? duration.round() : null,
-      description: e['description'] as String?,
+      channel: str('channel') ?? str('uploader'),
+      channelId: str('channel_id') ?? str('uploader_id'),
+      durationSec: duration is num && duration > 0 ? duration.round() : null,
+      description: str('description'),
       short: url.contains('/shorts/'),
       query: query,
       rank: rank,
+      thumbnail: pickThumbnail(e['thumbnails'], id),
     );
+  }
+
+  /// The thumbnail closest to 360 px wide, only on https://i.ytimg.com under this video's id.
+  static Uri? pickThumbnail(Object? thumbnails, String id) {
+    if (thumbnails is! List) return null;
+    Uri? best;
+    num bestScore = double.infinity;
+    for (final t in thumbnails) {
+      if (t is! Map) continue;
+      final uri = Uri.tryParse(t['url'] as String? ?? '');
+      if (uri == null || uri.scheme != 'https' || uri.host != 'i.ytimg.com') continue;
+      if (uri.pathSegments.length < 3 || uri.pathSegments[1] != id) continue;
+      final width = t['width'];
+      final score = width is num ? (width - 360).abs() : 1000;
+      if (score < bestScore) {
+        bestScore = score;
+        best = uri;
+      }
+    }
+    return best;
   }
 
   Map<String, Object?> toJson() => {
@@ -76,6 +102,7 @@ class DiscoverVideo {
     'short': short,
     'query': query,
     'rank': rank,
+    'thumbnail': thumbnail?.toString(),
   };
 
   static DiscoverVideo? fromJson(Map<String, Object?> j) {
@@ -91,6 +118,9 @@ class DiscoverVideo {
       short: j['short'] as bool? ?? false,
       query: j['query'] as String? ?? '',
       rank: j['rank'] as int? ?? 0,
+      thumbnail: pickThumbnail([
+        {'url': j['thumbnail']},
+      ], id),
     );
   }
 }

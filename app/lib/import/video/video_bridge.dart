@@ -13,6 +13,71 @@ class VideoBridgeError implements Exception {
   String toString() => 'VideoBridgeError: $message';
 }
 
+/// The video engine (bundled Python + yt-dlp) couldn't be unpacked or started. A
+/// [VideoBridgeError], so callers that only know that one still catch it.
+class VideoEngineInitError extends VideoBridgeError {
+  const VideoEngineInitError(super.message);
+  @override
+  String toString() => 'VideoEngineInitError: $message';
+}
+
+/// One yt-dlp search as it ran: never a thrown yt-dlp error, so Discover can say what happened.
+class SearchRun {
+  const SearchRun({
+    required this.ok,
+    this.out = '',
+    this.err = '',
+    this.exitCode,
+    this.timedOut = false,
+    this.firstOutputMs,
+    this.exitMs,
+    this.args = const [],
+    this.command = const [],
+    this.ytdlpVersion,
+  });
+
+  /// yt-dlp exited with 0.
+  final bool ok;
+
+  /// stdout: one JSON entry per line (`--print "%()j"`).
+  final String out;
+
+  /// stderr (verbose, last 32 KB).
+  final String err;
+  final int? exitCode;
+
+  /// Stopped by the overall timeout.
+  final bool timedOut;
+
+  /// From start: the first stdout line (YouTube answered), and the exit.
+  final int? firstOutputMs;
+  final int? exitMs;
+
+  /// The options SousBro passed, and the full command (with the library's own options) when known.
+  final List<String> args;
+  final List<String> command;
+  final String? ytdlpVersion;
+
+  static SearchRun fromMap(Map<Object?, Object?> m) {
+    List<String> strings(Object? l) => [
+      if (l is List)
+        for (final x in l) '$x',
+    ];
+    return SearchRun(
+      ok: m['ok'] == true,
+      out: m['out'] as String? ?? '',
+      err: m['err'] as String? ?? '',
+      exitCode: (m['exitCode'] as num?)?.toInt(),
+      timedOut: m['timedOut'] == true,
+      firstOutputMs: (m['firstOutputMs'] as num?)?.toInt(),
+      exitMs: (m['exitMs'] as num?)?.toInt(),
+      args: strings(m['args']),
+      command: strings(m['command']),
+      ytdlpVersion: m['ytdlpVersion'] as String?,
+    );
+  }
+}
+
 /// The yt-dlp process was stopped by [VideoBridge.cancel].
 class VideoBridgeCancelled implements Exception {
   const VideoBridgeCancelled();
@@ -30,8 +95,16 @@ abstract interface class VideoBridge {
   Future<Map<String, Object?>> getInfo(String url, {required String processId});
 
   /// Discover: yt-dlp's flat YouTube search for [query], at most [limit] (≤ 20) entries of raw
-  /// metadata. No downloads.
-  Future<List<Map<String, Object?>>> search(String query, {required int limit, required String processId});
+  /// metadata, no downloads. A yt-dlp failure comes back in the [SearchRun]; a search running
+  /// longer than [overallTimeout] is stopped (`timedOut`). Throws [VideoEngineInitError] when the
+  /// engine can't start and [VideoBridgeCancelled] on [cancel].
+  Future<SearchRun> search(
+    String query, {
+    required int limit,
+    required String processId,
+    int socketTimeoutSec = 20,
+    Duration overallTimeout = const Duration(seconds: 90),
+  });
 
   /// Downloads one file picked by yt-dlp's [format] selector and [sort] order (no merging, no
   /// ffmpeg) into this import's cache folder as `<name>.<ext>`, and returns its path. Over
@@ -103,6 +176,7 @@ class MethodChannelVideoBridge implements VideoBridge {
       return await _ch.invokeMethod<T>(method, args);
     } on PlatformException catch (e) {
       if (e.code == 'cancelled') throw const VideoBridgeCancelled();
+      if (e.code == 'init') throw VideoEngineInitError(e.message ?? 'the video engine could not start');
       throw VideoBridgeError(e.message ?? e.code);
     }
   }
@@ -127,17 +201,22 @@ class MethodChannelVideoBridge implements VideoBridge {
   }
 
   @override
-  Future<List<Map<String, Object?>>> search(String query, {required int limit, required String processId}) async {
-    final out = await _call<String>('search', {'query': query, 'limit': limit, 'processId': processId});
-    final Object? data;
-    try {
-      data = jsonDecode(out ?? '');
-    } on FormatException {
-      throw const VideoBridgeError('yt-dlp returned no search results');
-    }
-    final entries = data is Map<String, Object?> ? data['entries'] : null;
-    if (entries is! List) return const [];
-    return [for (final e in entries) if (e is Map<String, Object?>) e];
+  Future<SearchRun> search(
+    String query, {
+    required int limit,
+    required String processId,
+    int socketTimeoutSec = 20,
+    Duration overallTimeout = const Duration(seconds: 90),
+  }) async {
+    final out = await _call<Map<Object?, Object?>>('search', {
+      'query': query,
+      'limit': limit,
+      'processId': processId,
+      'socketTimeout': socketTimeoutSec,
+      'overallTimeoutMs': overallTimeout.inMilliseconds,
+    });
+    if (out == null) throw const VideoBridgeError('the video engine returned nothing');
+    return SearchRun.fromMap(out);
   }
 
   @override

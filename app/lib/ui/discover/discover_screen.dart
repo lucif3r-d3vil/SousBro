@@ -14,6 +14,7 @@ import '../../discover/discover_service.dart';
 import '../../discover/discover_video.dart';
 import '../../discover/taste_profile.dart';
 import '../../providers.dart';
+import 'discover_details.dart';
 
 /// Discover: recipe videos picked from what the user saves. Nothing is searched until this
 /// screen opens: then at most once a day on its own, or by pull-to-refresh.
@@ -27,7 +28,9 @@ class DiscoverScreen extends ConsumerStatefulWidget {
 class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   late final DiscoverService _service = ref.read(discoverServiceProvider);
   DiscoverCache _cache = const DiscoverCache();
-  DiscoverStatus? _status;
+  DiscoverRefresh? _last;
+  List<DiscoverQuery> _queries = const [];
+  String? _stage;
   Set<String> _imported = const {};
   TasteProfile? _profile;
   bool _loading = true;
@@ -53,7 +56,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
       _cache = cache;
       _loading = false;
     });
-    if (_service.isDue(cache)) await _refresh();
+    if (_service.isDue(cache)) await _refresh(manual: false);
   }
 
   Future<void> _readProfile() async {
@@ -63,18 +66,28 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     _profile = TasteProfile.build(recipes, diet: prefs.diet, avoid: prefs.avoid);
   }
 
-  Future<void> _refresh() async {
+  Future<void> _refresh({bool manual = true}) async {
     if (_refreshing) return;
-    setState(() => _refreshing = true);
+    setState(() {
+      _refreshing = true;
+      _stage = null;
+    });
     await _readProfile();
     final settings = ref.read(discoverSettingsProvider);
-    final queries = buildDiscoverQueries(_profile!, feedback: settings.feedback, languages: settings.languages);
-    final result = await _service.refresh(queries);
+    _queries = buildDiscoverQueries(_profile!, feedback: settings.feedback, languages: settings.languages);
+    final result = await _service.refresh(
+      _queries,
+      manual: manual,
+      onStage: (s) {
+        if (mounted) setState(() => _stage = s);
+      },
+    );
     if (!mounted) return;
     setState(() {
       _refreshing = false;
+      _stage = null;
       _cache = result.cache;
-      _status = result.status;
+      _last = result;
     });
   }
 
@@ -129,25 +142,14 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
       );
   }
 
-  String? _statusText(bool hasVideos) => switch (_status) {
-    null || DiscoverStatus.ok || DiscoverStatus.cancelled => null,
-    DiscoverStatus.offline =>
-      hasVideos
-          ? "You're offline. Showing what Discover found earlier."
-          : "You're offline. Pull to refresh when you're back.",
-    DiscoverStatus.blocked => "YouTube isn't answering searches from this phone right now. Try again later.",
-    DiscoverStatus.failed => "Discover couldn't search just now. Try again later.",
-    DiscoverStatus.rateLimited => 'Discover refreshed recently. Try again a bit later.',
-    DiscoverStatus.unavailable => "Discover needs SousBro's video engine, which isn't on this device.",
-    DiscoverStatus.noQueries => 'Pick a Discover language in Settings > Preferences.',
-  };
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final on = ref.watch(showDiscoverProvider);
     final videos = _videos;
-    final status = _statusText(videos.isNotEmpty);
+    final last = _last;
+    final status = last == null ? null : discoverStatusText(last, hasVideos: videos.isNotEmpty);
+    final failed = last != null && last.failed;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Discover'),
@@ -176,11 +178,50 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                     'Recipe videos picked from what you save. Only short search terms go to YouTube; your recipes stay on this phone.',
                     style: theme.textTheme.bodySmall,
                   ),
-                  if (status != null) ...[
+                  if (_refreshing && _stage != null) ...[
+                    const SizedBox(height: 12),
+                    Text(_stage!, key: const Key('discover-stage'), style: theme.textTheme.bodyMedium),
+                  ],
+                  if (last != null && (status != null || last.needsEngineUpdate)) ...[
                     const SizedBox(height: 12),
                     Card(
                       key: const Key('discover-status'),
-                      child: Padding(padding: const EdgeInsets.all(12), child: Text(status)),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (status != null) Text(status),
+                            if (last.needsEngineUpdate)
+                              const Padding(
+                                padding: EdgeInsets.only(top: 4),
+                                child: Text(
+                                  'Video engine update needed: it is over a month old and automatic updates are off.',
+                                ),
+                              ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              children: [
+                                if (last.details.isNotEmpty)
+                                  TextButton(
+                                    key: const Key('discover-details'),
+                                    onPressed: () => showDiscoverDetails(context, last.details),
+                                    child: const Text('Details'),
+                                  ),
+                                if (offersEngineUpdate(last)) UpdateEngineButton(onUpdated: _refresh),
+                              ],
+                            ),
+                            if (failed && _queries.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              Text('Search on YouTube instead:', style: theme.textTheme.bodySmall),
+                              const SizedBox(height: 4),
+                              SearchOnYouTubeButtons(_queries),
+                            ],
+                          ],
+                        ),
+                      ),
                     ),
                   ],
                   const SizedBox(height: 8),

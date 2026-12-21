@@ -17,6 +17,7 @@ final discoverServiceProvider = Provider<DiscoverService>(
     bridge: ref.watch(videoBridgeProvider),
     dir: _discoverDir,
     thumbnails: ref.watch(thumbnailCacheProvider),
+    engine: ref.watch(videoEngineProvider),
   ),
 );
 

@@ -314,6 +314,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ListTile(
             contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.bug_report_outlined),
+            title: const Text('Diagnostics'),
+            subtitle: const Text('Test Discover search, with full details to copy'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push('/settings/diagnostics'),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
             title: const Text('Open-source licenses'),
             subtitle: const Text('Nutrition data: USDA FoodData Central (public domain)'),
             trailing: const Icon(Icons.chevron_right),
