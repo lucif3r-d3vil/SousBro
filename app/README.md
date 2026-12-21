@@ -64,6 +64,10 @@ Without `SOUSBRO_KEY_PROPERTIES`, Gradle looks for `android/key.properties` (git
 exists, release builds are signed with the **debug key** and Gradle prints a warning: fine for CI and
 local testing, never for publishing. `*.jks`, `*.keystore` and `key.properties` are git-ignored.
 
+To publish a release, use `scripts/release.sh` (see [CONTRIBUTING.md](../CONTRIBUTING.md#releasing)):
+it builds with `SOUSBRO_KEY_PROPERTIES`, refuses APKs not signed with the release key and uploads
+`SHA256SUMS.txt`, which the in-app updater requires.
+
 R8 (minify and resource shrinking) is off for release builds: youtubedl-android ships no keep rules
 and relies on reflection and JNI.
 
