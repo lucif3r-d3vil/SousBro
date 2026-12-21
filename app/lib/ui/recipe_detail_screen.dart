@@ -4,12 +4,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../cook/cook_view.dart';
 import '../data/recipe.dart';
 import '../data/recipe_actions.dart';
 import '../data/translation.dart';
 import '../import/llm/translate.dart';
 import '../providers.dart';
 import '../theme/brand.dart';
+import 'cook/scale_controls.dart';
+import 'cook/timer_bar.dart';
 import 'format.dart';
 import 'recipe_image.dart';
 
@@ -158,12 +161,14 @@ class _RecipeViewState extends ConsumerState<_RecipeView> {
       _lang = translations.any((t) => t.lang == auto) ? auto : null;
     }
     final shown = translations.where((t) => t.lang == _lang).firstOrNull;
-    final r = shown?.applyTo(recipe) ?? recipe;
+    final factor = ref.watch(recipeScaleProvider(recipe.id));
+    final r = presentRecipe(shown?.applyTo(recipe) ?? recipe, factor: factor, units: ref.watch(unitSystemProvider));
     final meta = [
-      if (r.servings case final s?) 'Serves ${formatQuantity(s)}',
+      if (r.servings case final s?) 'Serves ${formatQuantity(s * factor)}',
       if (r.totalMin ?? _sum(r.prepMin, r.cookMin) case final t?) '$t min',
     ];
     return Scaffold(
+      bottomNavigationBar: TimerBar(recipeId: recipe.id),
       body: CustomScrollView(
         slivers: [
           SliverAppBar(
@@ -238,9 +243,21 @@ class _RecipeViewState extends ConsumerState<_RecipeView> {
                   const SizedBox(height: 12),
                   Text(d, style: theme.textTheme.bodyLarge),
                 ],
+                if (r.ingredientGroups.isNotEmpty || r.steps.isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                    onPressed: () =>
+                        context.push(Uri(path: '/recipe/${r.id}/cook', queryParameters: {'lang': ?_lang}).toString()),
+                    icon: const Icon(Icons.soup_kitchen_outlined),
+                    label: const Text('Start cooking'),
+                  ),
+                ],
                 if (r.ingredientGroups.isNotEmpty) ...[
                   const SizedBox(height: 28),
                   Text('Ingredients', style: theme.textTheme.titleLarge),
+                  const SizedBox(height: 8),
+                  ScaleControls(recipe: recipe),
                   for (final g in r.ingredientGroups) _IngredientGroupView(group: g),
                 ],
                 if (r.steps.isNotEmpty) ...[

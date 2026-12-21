@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import 'theme/app_theme.dart';
 import 'theme/brand.dart';
+import 'ui/cook/cook_mode_screen.dart';
 import 'ui/editor/edit_recipe_route.dart';
 import 'ui/import_result_screen.dart';
 import 'ui/recipe_detail_screen.dart';
@@ -28,6 +29,12 @@ final router = GoRouter(
             GoRoute(
               path: 'edit',
               builder: (_, state) => EditRecipeRoute(recipeId: state.pathParameters['id']!),
+            ),
+            // Cook mode; `?lang=` picks the translation to cook from. Timer notifications open it.
+            GoRoute(
+              path: 'cook',
+              builder: (_, state) =>
+                  CookModeScreen(recipeId: state.pathParameters['id']!, lang: state.uri.queryParameters['lang']),
             ),
           ],
         ),
