@@ -65,6 +65,7 @@ class BackupService {
             .map((r) => r.read(db.recipes.id)!)
             .get();
     final recipes = <Recipe>[for (final id in ids) ?(await db.getRecipe(id))];
+    final cookbooks = await (db.select(db.cookbooks)..orderBy([(c) => OrderingTerm(expression: c.position)])).get();
     final translations = await (db.select(
       db.recipeTranslations,
     )..orderBy([(t) => OrderingTerm(expression: t.recipeId), (t) => OrderingTerm(expression: t.lang)])).get();
@@ -78,12 +79,56 @@ class BackupService {
       groceryItems: await (db.select(db.groceryItems)..orderBy([(g) => OrderingTerm(expression: g.id)])).get(),
       aisleOverrides: await (db.select(db.aisleOverrides)..orderBy([(a) => OrderingTerm(expression: a.key)])).get(),
       emojiOverrides: await (db.select(db.emojiOverrides)..orderBy([(e) => OrderingTerm(expression: e.key)])).get(),
-      nutritionMatches:
-          await (db.select(db.nutritionMatches)..orderBy([(n) => OrderingTerm(expression: n.key)])).get(),
+      nutritionMatches: await (db.select(db.nutritionMatches)..orderBy([(n) => OrderingTerm(expression: n.key)])).get(),
+      cookbooks: cookbooks,
+      cookbookRecipes: await (db.select(
+        db.cookbookRecipes,
+      )..orderBy([(m) => OrderingTerm(expression: m.cookbookId), (m) => OrderingTerm(expression: m.recipeId)])).get(),
       settings: cleanSettings({for (final k in backupSettingKeys) k: prefs.get(k)}),
-      photos: {for (final r in recipes) ?r.imagePath},
+      photos: {for (final r in recipes) ?r.imagePath, for (final c in cookbooks) ?c.coverPath},
     );
   }
+
+  /// One cookbook to share with friends: the cookbook, its live recipes (without hearts) and
+  /// their photos. No settings, plan, list or anything else.
+  Future<BackupContent> collectCookbook(String cookbookId) async {
+    final book = await (db.select(db.cookbooks)..where((c) => c.id.equals(cookbookId))).getSingle();
+    final members =
+        await (db.select(db.cookbookRecipes)
+              ..where((m) => m.cookbookId.equals(cookbookId))
+              ..orderBy([(m) => OrderingTerm(expression: m.addedAt)]))
+            .get();
+    final recipes = <Recipe>[
+      for (final m in members)
+        if (await db.getRecipe(m.recipeId) case final r? when r.deletedAt == null) r.copyWith(favourite: false),
+    ];
+    final ids = {for (final r in recipes) r.id};
+    return BackupContent(
+      recipes: recipes,
+      translations: const [],
+      planEntries: const [],
+      groceryItems: const [],
+      aisleOverrides: const [],
+      emojiOverrides: const [],
+      cookbooks: [book],
+      cookbookRecipes: [
+        for (final m in members)
+          if (ids.contains(m.recipeId)) m,
+      ],
+      settings: const {},
+      photos: {for (final r in recipes) ?r.imagePath, ?book.coverPath},
+    );
+  }
+
+  /// Writes one cookbook as a `.sousbro` file for sharing. Not recorded as a backup.
+  Future<BackupCounts> exportCookbook(String cookbookId, File out) async => writeBackup(
+    out,
+    await collectCookbook(cookbookId),
+    imageDir: imageDir,
+    appVersion: appVersion,
+    schemaVersion: db.schemaVersion,
+    kind: BackupKind.cookbook,
+  );
 
   /// Writes a full backup to [out] and records the time as the last backup.
   Future<BackupCounts> exportTo(File out, {bool record = true}) async {
@@ -102,8 +147,12 @@ class BackupService {
 
   Future<OpenedBackup> open(File file) => openBackup(file, currentSchema: db.schemaVersion);
 
+  /// Restores a backup, or merges in a shared cookbook. A cookbook file is always merged and
+  /// never touches settings or anything outside its recipes and its cookbook.
   Future<RestoreResult> restore(OpenedBackup backup, RestoreMode mode) async {
     final c = backup.content;
+    final cookbookFile = backup.isCookbook;
+    if (cookbookFile) mode = RestoreMode.merge;
     File? safety;
     if (mode == RestoreMode.replaceAll) safety = await _safetyBackup();
 
@@ -126,22 +175,40 @@ class BackupService {
         await db.delete(db.aisleOverrides).go();
         await db.delete(db.emojiOverrides).go();
         await db.delete(db.nutritionMatches).go();
+        await db.delete(db.cookbooks).go(); // memberships by cascade
       }
       final local = {
-        for (final r in await (db.selectOnly(db.recipes)..addColumns([db.recipes.id, db.recipes.updatedAt])).get())
-          r.read(db.recipes.id)!: r.read(db.recipes.updatedAt)!,
+        for (final r in await (db.selectOnly(
+          db.recipes,
+        )..addColumns([db.recipes.id, db.recipes.updatedAt, db.recipes.favourite])).get())
+          r.read(db.recipes.id)!: (r.read(db.recipes.updatedAt)!, r.read(db.recipes.favourite)!),
       };
       for (final r in c.recipes) {
         final mine = local[r.id];
         if (mine == null) {
           added++;
-        } else if (r.updatedAt.isAfter(mine)) {
+        } else if (r.updatedAt.isAfter(mine.$1)) {
           updated++;
         } else {
           kept++;
           continue;
         }
-        await db.saveRecipe(r);
+        // A friend's newer copy never changes the user's own heart.
+        await db.saveRecipe(cookbookFile && mine != null ? r.copyWith(favourite: mine.$2) : r);
+      }
+      // Cookbooks: by id, the newer one wins (ties keep the phone's). A shared one that's new
+      // here goes to the end of the list.
+      final books = {for (final b in await db.select(db.cookbooks).get()) b.id: b.updatedAt};
+      var nextPosition = books.length;
+      for (final b in c.cookbooks) {
+        final mine = books[b.id];
+        if (mine != null && !b.updatedAt.isAfter(mine)) continue;
+        await db
+            .into(db.cookbooks)
+            .insertOnConflictUpdate(cookbookFile && mine == null ? b.copyWith(position: nextPosition++) : b);
+      }
+      for (final m in c.cookbookRecipes) {
+        await db.into(db.cookbookRecipes).insert(m, mode: InsertMode.insertOrIgnore);
       }
       final have = {for (final t in await db.select(db.recipeTranslations).get()) (t.recipeId, t.lang): t.createdAt};
       for (final t in c.translations) {
@@ -168,6 +235,7 @@ class BackupService {
       }
     });
 
+    if (cookbookFile) return RestoreResult(added: added, updated: updated, kept: kept);
     await prefs.reload();
     if (mode == RestoreMode.replaceAll) {
       for (final k in backupSettingKeys) {
@@ -208,6 +276,7 @@ class BackupService {
     final used = {
       for (final r in await (db.selectOnly(db.recipes)..addColumns([db.recipes.imagePath])).get())
         ?r.read(db.recipes.imagePath),
+      ...await db.coverPaths(),
     };
     await for (final f in imageDir.list()) {
       if (f is File && !used.contains(f.uri.pathSegments.last)) await f.delete();

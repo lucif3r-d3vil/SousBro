@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
+import 'cookbook.dart';
 import 'db/database.dart';
 
 /// Recipe photos the user picked, kept as files in app storage (never in the DB). The DB stores
@@ -16,12 +17,12 @@ class ImageStore {
 
   File file(String name) => File('${dir.path}/$name');
 
-  /// Copies a picked file in and returns its new name.
-  Future<String> add(String sourcePath) async {
+  /// Copies a picked file in and returns its new name ([prefix] + uuid, e.g. [coverPrefix]).
+  Future<String> add(String sourcePath, {String prefix = ''}) async {
     await dir.create(recursive: true);
     final dot = sourcePath.lastIndexOf('.');
     final ext = dot > sourcePath.lastIndexOf('/') ? sourcePath.substring(dot).toLowerCase() : '.jpg';
-    final name = '${const Uuid().v4()}$ext';
+    final name = '$prefix${const Uuid().v4()}$ext';
     await File(sourcePath).copy(file(name).path);
     return name;
   }
@@ -50,5 +51,16 @@ Future<int> purgeTombstones(AppDatabase db, ImageStore images, {DateTime? now}) 
   for (final name in files) {
     await images.delete(name);
   }
+  await _deleteUnusedCovers(db, images);
   return files.length;
+}
+
+/// Picked cookbook covers that no cookbook uses any more (deleted cookbook, changed cover).
+Future<void> _deleteUnusedCovers(AppDatabase db, ImageStore images) async {
+  if (!await images.dir.exists()) return;
+  final used = await db.coverPaths();
+  await for (final f in images.dir.list()) {
+    final name = f.uri.pathSegments.last;
+    if (f is File && name.startsWith(coverPrefix) && !used.contains(name)) await f.delete();
+  }
 }

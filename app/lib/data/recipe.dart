@@ -36,6 +36,7 @@ class Recipe {
     this.imagePath,
     this.dietMark,
     this.intro,
+    this.favourite = false,
   });
 
   final String id;
@@ -77,6 +78,9 @@ class Recipe {
   /// App-only: "About this dish", AI-written.
   final RecipeIntro? intro;
 
+  /// App-only: the user's heart (the Favourites cookbook).
+  final bool favourite;
+
   /// llm / video imports are best-effort: the app asks the user to check them until they've
   /// reviewed (saved from the editor) once. An AI-created recipe ([isAiGenerated]) keeps its
   /// "not tested" banner until the user edits and saves it after it was first saved.
@@ -102,6 +106,7 @@ class Recipe {
     Object? description = _keep,
     Object? notes = _keep,
     Object? language = _keep,
+    bool? favourite,
   }) => Recipe(
     id: id ?? this.id,
     title: title ?? this.title,
@@ -131,6 +136,7 @@ class Recipe {
     imagePath: imagePath == _keep ? this.imagePath : imagePath as String?,
     dietMark: dietMark == _keep ? this.dietMark : dietMark as String?,
     intro: intro == _keep ? this.intro : intro as RecipeIntro?,
+    favourite: favourite ?? this.favourite,
   );
 
   static const _keep = Object();
@@ -286,6 +292,10 @@ class RecipeSummary {
     this.cuisine,
     this.dietMark,
     this.ingredientNames = const [],
+    this.extractionMethod,
+    this.favourite = false,
+    this.createdAt,
+    this.addedAt,
   });
   final String id;
   final String title;
@@ -305,4 +315,11 @@ class RecipeSummary {
 
   /// Ingredient items, in order (for the veg/non-veg guess and the placeholder emoji).
   final List<String> ingredientNames;
+
+  final String? extractionMethod;
+  final bool favourite;
+  final DateTime? createdAt;
+
+  /// When it was added to the cookbook being shown (null outside a cookbook).
+  final DateTime? addedAt;
 }

@@ -85,6 +85,7 @@ class RecipeDraft {
       imagePath: imagePath,
       dietMark: base.dietMark,
       intro: base.intro,
+      favourite: base.favourite,
     );
   }
 
