@@ -103,6 +103,8 @@ val tesseract4androidVersion = "4.9.0"
 dependencies {
     implementation("io.github.junkfood02.youtubedl-android:library:$youtubedlAndroidVersion")
     implementation("cz.adaptech.tesseract4android:tesseract4android:$tesseract4androidVersion")
+    // Automatic backups run in the background (Apache-2.0).
+    implementation("androidx.work:work-runtime:2.10.1")
     // JVM unit tests (./gradlew testDebugUnitTest); not shipped in the APK.
     testImplementation("junit:junit:4.13.2")
 }

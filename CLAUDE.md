@@ -12,7 +12,7 @@ It's an open alternative to RecipeBro, with three key differences:
 - **Standalone Flutter app.** There is no server and no server mode. Don't add one, and don't add code paths that assume one.
 - **Everything happens on the device:** fetching pages, parsing schema.org data, ingredient parsing, AI extraction and storage.
 - **Bring your own key.** The user picks an OpenAI-compatible provider (Gemini, OpenRouter or a custom base URL) and enters their own API key. Keys for other providers may be stored too: they are fallbacks (see Import pipeline). The key lives in `flutter_secure_storage` only, never in `shared_preferences`, logs, error details or exports.
-- **Network:** HTTPS only, and only to the AI providers the user stored a key for (the selected one, then fallbacks; for OpenRouter that includes its public models list), and to the recipe sites the user shares (for YouTube that includes its oEmbed endpoint). Two exceptions use GitHub, and nothing else may use those hosts: yt-dlp updates for the video engine (`api.github.com`, `github.com`), and the OCR language data (`github.com/tesseract-ocr/tessdata_fast|best`, redirected to `raw.githubusercontent.com`), downloaded only after the user agrees, with pinned SHA-256 checksums. No cleartext, no analytics, no other hosts.
+- **Network:** HTTPS only, and only to the AI providers the user stored a key for (the selected one, then fallbacks; for OpenRouter that includes its public models list), and to the recipe sites the user shares (for YouTube that includes its oEmbed endpoint). Three exceptions use GitHub, and nothing else may use those hosts: yt-dlp updates for the video engine (`api.github.com`, `github.com`); the OCR language data (`github.com/tesseract-ocr/tessdata_fast|best`, redirected to `raw.githubusercontent.com`), downloaded only after the user agrees, with pinned SHA-256 checksums; and SousBro's own app updates (`api.github.com/repos/lucif3r-d3vil/SousBro/releases`, and release downloads from `github.com` redirected to `objects.githubusercontent.com` / `release-assets.githubusercontent.com`; `updateHosts` in `lib/update/updater.dart` checks every redirect). No cleartext, no analytics, no other hosts.
 - **Works without a key:** pages with schema.org recipe data import with no AI at all. Steps that need AI (LLM fallback, video) tell the user to add a free key in Settings.
 
 ## Repo layout
@@ -38,12 +38,15 @@ sousbro/
 │   │   ├── plan/             # meal plan: slots, week dates, providers
 │   │   ├── grocery/          # grocery list: name matching, aisles, merging, pantry staples
 │   │   ├── settings/         # AI provider settings + secure key store
+│   │   ├── backup/           # .sousbro backup format, export/restore, automatic backup (worker + rotation)
+│   │   ├── update/           # in-app updates: GitHub releases, version compare, ABI pick, verified download
 │   │   ├── theme/            # brand tokens
 │   │   └── ui/               # screens
 │   └── test/
 │       └── fixtures/         # synthetic pages, golden JSON, ingredient_cases.json (see docs/testing.md)
 ├── branding/                 # official logo + icons (Buddy Toque), see Branding
 ├── docs/                     # BACKLOG.md, testing.md
+├── scripts/release.sh        # signed release: bump, build, cert check, SHA256SUMS.txt, tag, gh release
 └── CLAUDE.md
 ```
 
@@ -57,6 +60,7 @@ sousbro/
 - Secrets: `flutter_secure_storage` (API keys). Non-secret settings (provider, model): `shared_preferences`.
 - Share intent: a plain Kotlin activity (`ShareImportActivity.kt`), no plugin
 - Screen wake for cook mode: wakelock_plus
+- Backups: `archive` (zip); automatic backups run in WorkManager (`androidx.work:work-runtime`, `BackupWorker.kt`); files through SAF (`FilesBridge.kt`), no plugin
 - Home-screen widget: home_widget
 - Video: youtubedl-android (`io.github.junkfood02.youtubedl-android:library`, pinned in `android/app/build.gradle.kts`) behind a Kotlin platform channel (`VideoBridge.kt`); Gemini's native API reads the audio or a public YouTube URL
 - Lint: `flutter analyze` (flutter_lints). Tests: `flutter test` with mocktail and mocked dio.
@@ -125,7 +129,7 @@ Rules:
 3. The LLM must return strict JSON matching the draft shape. Validate it, retry once with the validation error, then fail cleanly. Page text goes between injection-safe delimiters, and ingredient lines must be found in the page text (grounding check). The LLM only copies ingredient lines: quantities and units always come from `ingredients.dart`.
 4. Prompts live in `lib/import/llm/prompts.dart`. Change them deliberately and bump `promptVersion`.
 5. Every import ends on an editable review screen in the app. Never auto-save without letting the user fix it. The share sheet is the one exception: it saves right away, and its notification opens the same editor ("check this import" stays until the user reviews).
-6. Video import uses youtubedl-android. It breaks often, so its version is pinned in one place (`youtubedlAndroidVersion`), yt-dlp self-updates weekly (Settings toggle; `--dart-define=SOUSBRO_FDROID=true` defaults it off), and every path falls back to the caption. Order: caption with ingredients → caption only; YouTube on Gemini → the URL; clips up to 5 min → the highest-resolution video-only stream ≤480p (else the smallest above) plus the smallest audio-only stream (two parts, no merging), or the muxed file chosen the same way, so Gemini reads on-screen text and speech (MEDIUM resolution up to 3 min, else LOW, 1 fps); longer videos or failed clips → audio only. If yt-dlp gives no length, it's probed after the download (`probeDuration`). Media goes to Gemini's native API (inline up to 10 MB total, Files API above, deleted right after). Every AI call is traced for Details with URLs cut to host + path and never the key or media bytes. When no model can read the video: on-device OCR (Tesseract via tesseract4android, eng+hin+mar, ~1 frame/s up to 60, near-duplicates skipped) → caption + OCR text to any text model; then the caption alone. A custom provider gets text only.
+6. Video import uses youtubedl-android. It breaks often, so its version is pinned in one place (`youtubedlAndroidVersion`), yt-dlp self-updates weekly (Settings toggle, on by default), and every path falls back to the caption. Order: caption with ingredients → caption only; YouTube on Gemini → the URL; clips up to 5 min → the highest-resolution video-only stream ≤480p (else the smallest above) plus the smallest audio-only stream (two parts, no merging), or the muxed file chosen the same way, so Gemini reads on-screen text and speech (MEDIUM resolution up to 3 min, else LOW, 1 fps); longer videos or failed clips → audio only. If yt-dlp gives no length, it's probed after the download (`probeDuration`). Media goes to Gemini's native API (inline up to 10 MB total, Files API above, deleted right after). Every AI call is traced for Details with URLs cut to host + path and never the key or media bytes. When no model can read the video: on-device OCR (Tesseract via tesseract4android, eng+hin+mar, ~1 frame/s up to 60, near-duplicates skipped) → caption + OCR text to any text model; then the caption alone. A custom provider gets text only.
 7. Retries and fallbacks (`retry.dart`, `ai_chain.dart`). Each model gets up to 3 tries on 429/500/503/504, timeouts and dropped connections (waits 2 s, 5 s, 12 s ±20%, or the provider's Retry-After up to 60 s); a used-up daily quota and other errors aren't retried. Then Gemini's fallback models (Settings; default `gemini-flash-latest`, `gemini-flash-lite-latest`, only those the key has), then the other providers with a stored key in Settings > Fallback order. Every attempt (provider, model, result) is in Details. **Cost safety:** a fallback never uses a paid model automatically. OpenRouter fallbacks must end in `:free` or have zero prompt and completion price in its models list; a custom provider is never a fallback. "Allow paid models in fallbacks" (default off) changes this. The selected provider's own model is always used as set, and Gemini with the user's key counts as free. OpenRouter video: base64 clips only to Gemini on Vertex, YouTube links only to AI Studio (`provider.only`).
 8. No Instagram login: SousBro never signs in to Instagram. A restricted reel (login wall, private, age) ends as `blocked` with "This reel is restricted by Instagram and can't be imported. Try pasting the recipe text instead." Never hardcode credentials or commit cookies.
 
@@ -142,12 +146,26 @@ Rules:
 - Delete is a soft delete: it sets `deleted_at` (a tombstone) and the app offers Undo. Deleted recipes are hidden everywhere.
 - On app start, tombstones older than 30 days are purged for good, together with their local image files (`purgeTombstones` in `lib/data/image_store.dart`).
 
+## Backup and restore
+
+- One `.sousbro` file (a zip): `manifest.json` (format, app version, DB schema version, created_at, counts), one JSON file per kind of data (recipes with tombstones and app fields, translations, meal plan, grocery list, aisle overrides, allowlisted settings) and `images/` (local photos). Format: `lib/backup/backup_format.dart`.
+- **Never secrets.** Settings come from an allowlist of non-secret shared_preferences keys (`backupSettingKeys`); a custom base URL with credentials or a query is dropped; `lib/backup/` never touches secure storage. Tests enforce this.
+- Restore validates everything before writing: foreign or damaged files and newer schema/format versions are refused; older ones are migrated (`migrateBackupFiles`). Merge: by id, the newer `updated_at` wins (ties keep the phone's copy); local-only data stays. Replace all: a safety backup in app storage first (last 3 kept).
+- When the DB schema changes, add a step to `migrateBackupFiles` and a test for the older backup.
+- Automatic backup (default off): a persisted SAF folder, daily or weekly via WorkManager, keeps the last N (default 5) and touches only files named `SousBro-backup-YYYY-MM-DD.sousbro`. Settings warns when the last backup is older than 14 days or never happened.
+
+## App updates
+
+- Checks GitHub Releases (pre-releases included): automatically at most once a day on app start (Settings toggle, default on, no network call when off) and with "Check now".
+- Downloads the APK for the device ABI and `SHA256SUMS.txt` (a release without it is refused), resumes or retries a dropped download, verifies the SHA-256, then the signing certificate against the installed app's (`UpdateBridge.kt`). Any mismatch deletes the file. Install goes through PackageInstaller and Android always asks the user; never silent. Downloads are deleted once installed or after 24 h.
+- Releases are made with `scripts/release.sh` only (see CONTRIBUTING.md).
+
 ## Roadmap (current phase first)
 
 - **Phase 0 – On-device import (now):** web importer, ingredient parser and LLM fallback ported to Dart; AI provider settings with your own key; video import (youtubedl-android + Gemini audio). Next: image and text import.
-- **Phase 1 – MVP app:** review/edit screen (done), recipe view, cookbooks, tags, search, scaler, metric/US toggle, cook mode with timers.
+- **Phase 1 – MVP app:** review/edit screen (done), backup/restore and in-app updates (done), recipe view, cookbooks, tags, search, scaler, metric/US toggle, cook mode with timers.
 - **Phase 2 – Plan:** meal planner (done: week view, slots, per-entry servings), merged grocery list (done: by aisle, Hindi/Marathi names, pantry staples, plain-text share), household sharing, widget.
-- **Phase 3 – Polish:** iOS and desktop builds, translation on import, nutrition, "Ask AI" recipe edits, Mealie/Tandoor/Paprika import and export, F-Droid release, fully local AI mode.
+- **Phase 3 – Polish:** iOS and desktop builds, translation on import, nutrition, "Ask AI" recipe edits, Mealie/Tandoor/Paprika import and export, fully local AI mode.
 
 Don't build features from later phases unless asked.
 

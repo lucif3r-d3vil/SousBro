@@ -1,0 +1,412 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive.dart';
+import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sousbro/backup/auto_backup.dart';
+import 'package:sousbro/backup/backup_format.dart';
+import 'package:sousbro/backup/backup_service.dart';
+import 'package:sousbro/data/db/database.dart';
+import 'package:sousbro/data/recipe.dart';
+import 'package:sousbro/data/translation.dart';
+
+DateTime _t(String s) => DateTime.parse(s).toUtc();
+
+Recipe _recipe(
+  String id, {
+  String title = 'Dal',
+  String updated = '2026-03-01T10:00:00Z',
+  String? image,
+  String? method,
+}) => Recipe(
+  extractionMethod: method,
+  id: id,
+  title: title,
+  servings: 4,
+  ingredientGroups: const [
+    IngredientGroup(
+      name: 'Dal',
+      items: [
+        Ingredient(raw: '1 cup toor dal', quantity: 1, unit: 'cup', item: 'toor dal'),
+        Ingredient(raw: '2-3 green chillies', quantity: 2, quantityMax: 3, item: 'green chillies'),
+      ],
+    ),
+  ],
+  steps: const [RecipeStep(text: 'Simmer.', timerSec: 600)],
+  tags: const ['weeknight'],
+  sourceUrl: 'https://blog.example/$id',
+  sourceAuthor: '@cook.example',
+  createdAt: _t('2026-01-01T10:00:00Z'),
+  updatedAt: _t(updated),
+  imagePath: image,
+);
+
+RecipeTranslation _hindi(String at) => RecipeTranslation(
+  lang: 'hi',
+  title: 'दाल',
+  groupNames: const ['दाल'],
+  ingredients: const [
+    [
+      Ingredient(raw: '1 कप तूर दाल', quantity: 1, unit: 'cup', item: 'तूर दाल'),
+      Ingredient(raw: '2-3 हरी मिर्च', quantity: 2, quantityMax: 3, item: 'हरी मिर्च'),
+    ],
+  ],
+  steps: const ['पकाएं।'],
+  sourceHash: 'h1',
+  promptVersion: 'p1',
+  createdAt: _t(at),
+);
+
+class _Env {
+  _Env(this.db, this.prefs, this.dir)
+    : images = Directory('${dir.path}/images'),
+      service = BackupService(
+        db: db,
+        prefs: prefs,
+        imageDir: Directory('${dir.path}/images'),
+        safetyDir: Directory('${dir.path}/safety'),
+        appVersion: '0.4.0',
+      );
+  final AppDatabase db;
+  final SharedPreferences prefs;
+  final Directory dir;
+  final Directory images;
+  final BackupService service;
+}
+
+Future<_Env> _env(Map<String, Object> prefs) async {
+  SharedPreferences.setMockInitialValues(prefs);
+  final p = await SharedPreferences.getInstance();
+  await p.reload();
+  final dir = await Directory.systemTemp.createTemp('sousbro_backup');
+  return _Env(AppDatabase(NativeDatabase.memory()), p, dir);
+}
+
+Future<void> _fill(_Env e) async {
+  await e.images.create(recursive: true);
+  await File('${e.images.path}/photo-1.jpg').writeAsBytes(List.generate(3000, (i) => i % 251));
+  await e.db.saveRecipe(_recipe('r1', image: 'photo-1.jpg'));
+  await e.db.saveRecipe(_recipe('r2', title: 'Poha', method: 'llm').copyWith(editedAt: _t('2026-03-02T00:00:00Z')));
+  await e.db.saveRecipe(_recipe('r3', title: 'Old cake').copyWith(deletedAt: _t('2026-03-05T00:00:00Z')));
+  await e.db.saveTranslation('r1', _hindi('2026-03-03T00:00:00Z'));
+  await e.db
+      .into(e.db.mealPlanEntries)
+      .insert(
+        MealPlanEntriesCompanion.insert(
+          id: 'p1',
+          day: '2026-03-09',
+          slot: 'dinner',
+          position: 0,
+          recipeId: const Value('r1'),
+          servings: const Value(2),
+          createdAt: _t('2026-03-08T00:00:00Z'),
+        ),
+      );
+  await e.db
+      .into(e.db.mealPlanEntries)
+      .insert(
+        MealPlanEntriesCompanion.insert(
+          id: 'p2',
+          day: '2026-03-10',
+          slot: 'lunch',
+          position: 0,
+          note: const Value('Leftovers'),
+          createdAt: _t('2026-03-08T00:00:00Z'),
+        ),
+      );
+  await e.db
+      .into(e.db.groceryItems)
+      .insert(
+        GroceryItemsCompanion.insert(
+          id: 'g1',
+          name: 'Toor dal',
+          key: 'toor dal',
+          aisle: 'grains',
+          amount: const Value('1 cup'),
+          checked: const Value(true),
+          sources: const Value('[{"id":"r1","title":"Dal"}]'),
+          position: 0,
+          createdAt: _t('2026-03-08T00:00:00Z'),
+        ),
+      );
+  await e.db.into(e.db.aisleOverrides).insert(AisleOverridesCompanion.insert(key: 'paneer', aisle: 'dairy'));
+}
+
+/// Every table, setting and photo, as comparable JSON.
+Future<String> _dump(_Env e) async {
+  final files = (await e.service.collect()).toFiles();
+  final photos = <String, String>{};
+  if (e.images.existsSync()) {
+    for (final f in e.images.listSync().whereType<File>()) {
+      photos[f.uri.pathSegments.last] = base64Encode(f.readAsBytesSync());
+    }
+  }
+  final search = await e.db.customSelect('SELECT recipe_id, title FROM recipe_search ORDER BY recipe_id, title').get();
+  return jsonEncode({
+    ...files,
+    'photos': photos,
+    'search': [for (final r in search) r.data],
+  });
+}
+
+List<int> _zip(Map<String, Object?> files) {
+  final a = Archive();
+  files.forEach((name, v) => a.addFile(ArchiveFile.bytes(name, v is List<int> ? v : utf8.encode(jsonEncode(v)))));
+  return ZipEncoder().encode(a);
+}
+
+Map<String, Object?> _manifest(int schema, {String format = backupFormat, int formatVersion = 1}) => {
+  'format': format,
+  'format_version': formatVersion,
+  'app_version': '0.2.0',
+  'schema_version': schema,
+  'created_at': '2026-02-01T00:00:00.000Z',
+  'counts': <String, int>{},
+};
+
+void main() {
+  setUpAll(() => driftRuntimeOptions.dontWarnAboutMultipleDatabases = true);
+
+  test('round trip: export, wipe, restore gives identical data', () async {
+    final e = await _env({
+      'app_theme': 'dark',
+      'pantry_staples': ['salt', 'water'],
+      'ai_provider': 'openRouter',
+    });
+    await _fill(e);
+    final before = await _dump(e);
+    final file = File('${e.dir.path}/out/${backupFileName(DateTime(2026, 3, 9))}');
+    final counts = await e.service.exportTo(file);
+    expect(file.path, endsWith('SousBro-backup-2026-03-09.sousbro'));
+    expect(counts.recipes, 2);
+    expect(counts.deletedRecipes, 1);
+    expect(counts.photos, 1);
+    expect(e.service.lastBackupAt, isNotNull);
+
+    // Wipe: a fresh DB, no photos, no settings.
+    final fresh = await _env({});
+    final opened = await fresh.service.open(file);
+    expect(opened.manifest.appVersion, '0.4.0');
+    expect(opened.counts.toJson(), counts.toJson());
+    final result = await fresh.service.restore(opened, RestoreMode.replaceAll);
+    await opened.close();
+    expect(result.added, 3);
+    expect(await _dump(fresh), before);
+    final r2 = await fresh.db.getRecipe('r2');
+    expect(r2!.needsCheck, isFalse); // edited state survives
+    expect((await fresh.db.getRecipe('r3'))!.deletedAt, isNotNull); // soft-deleted state survives
+  });
+
+  test('replace all takes a safety backup first and drops photos nobody uses', () async {
+    final e = await _env({});
+    await _fill(e);
+    final file = File('${e.dir.path}/b.sousbro');
+    await e.service.exportTo(file);
+    await File('${e.images.path}/stray.jpg').writeAsBytes([1, 2, 3]);
+    await e.db.saveRecipe(_recipe('local-only'));
+    final opened = await e.service.open(file);
+    final result = await e.service.restore(opened, RestoreMode.replaceAll);
+    await opened.close();
+    expect(result.safetyBackup!.existsSync(), isTrue);
+    expect(await e.db.getRecipe('local-only'), isNull);
+    expect(File('${e.images.path}/stray.jpg').existsSync(), isFalse);
+    // The safety backup holds what was replaced.
+    final safety = await e.service.open(result.safetyBackup!);
+    expect(safety.content.recipes.map((r) => r.id), contains('local-only'));
+    await safety.close();
+  });
+
+  test('merge: by id, the newer updated_at wins; local-only data and set settings stay', () async {
+    final src = await _env({'unit_system': 'us', 'app_theme': 'dark'});
+    await src.db.saveRecipe(_recipe('a', title: 'Backup A (older)', updated: '2026-01-01T00:00:00Z'));
+    await src.db.saveRecipe(_recipe('b', title: 'Backup B (newer)', updated: '2026-05-01T00:00:00Z'));
+    await src.db.saveRecipe(_recipe('c', title: 'Backup C (same time)', updated: '2026-03-01T00:00:00Z'));
+    await src.db.saveRecipe(_recipe('d', title: 'Only in backup'));
+    await src.db.saveTranslation('b', _hindi('2026-05-02T00:00:00Z'));
+    final file = File('${src.dir.path}/b.sousbro');
+    await src.service.exportTo(file);
+
+    final dst = await _env({'app_theme': 'light'});
+    await dst.db.saveRecipe(_recipe('a', title: 'Phone A (newer)', updated: '2026-02-01T00:00:00Z'));
+    await dst.db.saveRecipe(_recipe('b', title: 'Phone B (older)', updated: '2026-04-01T00:00:00Z'));
+    await dst.db.saveRecipe(_recipe('c', title: 'Phone C (same time)', updated: '2026-03-01T00:00:00Z'));
+    await dst.db.saveRecipe(_recipe('e', title: 'Only on phone'));
+    final opened = await dst.service.open(file);
+    final result = await dst.service.restore(opened, RestoreMode.merge);
+    await opened.close();
+
+    expect((result.added, result.updated, result.kept), (1, 1, 2));
+    expect((await dst.db.getRecipe('a'))!.title, 'Phone A (newer)');
+    expect((await dst.db.getRecipe('b'))!.title, 'Backup B (newer)');
+    expect((await dst.db.getRecipe('c'))!.title, 'Phone C (same time)');
+    expect((await dst.db.getRecipe('d'))!.title, 'Only in backup');
+    expect((await dst.db.getRecipe('e'))!.title, 'Only on phone');
+    expect((await dst.db.getTranslations('b')).single.lang, 'hi');
+    expect(dst.prefs.getString('app_theme'), 'light'); // set on the phone: kept
+    expect(dst.prefs.getString('unit_system'), 'us'); // not set: filled in
+    expect(result.safetyBackup, isNull);
+  });
+
+  group('rejected safely', () {
+    late _Env e;
+    setUp(() async {
+      e = await _env({});
+      await e.db.saveRecipe(_recipe('keep'));
+    });
+
+    Future<String> reject(List<int> bytes) async {
+      final f = File('${e.dir.path}/bad.sousbro')..writeAsBytesSync(bytes);
+      try {
+        await e.service.open(f);
+      } on BackupException catch (err) {
+        expect((await e.db.getRecipe('keep'))!.title, 'Dal'); // nothing touched
+        return err.message;
+      }
+      fail('accepted a bad file');
+    }
+
+    test('random bytes, an empty file and a plain text file', () async {
+      expect(await reject(List.generate(500, (i) => (i * 37) % 256)), damagedMessage);
+      expect(await reject([]), damagedMessage);
+      expect(await reject(utf8.encode('PK not really a zip')), damagedMessage);
+    });
+
+    test('a zip from something else, or without a manifest', () async {
+      expect(await reject(_zip({'readme.txt': 'hi'})), damagedMessage);
+      expect(
+        await reject(_zip({'manifest.json': _manifest(4, format: 'other-app'), 'recipes.json': []})),
+        damagedMessage,
+      );
+      expect(await reject(_zip({'manifest.json': _manifest(4)})), damagedMessage); // no recipes.json
+    });
+
+    test('a truncated backup', () async {
+      await _fill(e);
+      final f = File('${e.dir.path}/good.sousbro');
+      await e.service.exportTo(f);
+      final bytes = f.readAsBytesSync();
+      expect(await reject(bytes.sublist(0, bytes.length ~/ 2)), damagedMessage);
+    });
+
+    test('broken recipe JSON', () async {
+      expect(
+        await reject(
+          _zip({
+            'manifest.json': _manifest(4),
+            'recipes.json': [
+              {'title': 'no id'},
+            ],
+          }),
+        ),
+        damagedMessage,
+      );
+    });
+
+    test('a newer backup is refused with a clear message', () async {
+      final msg = await reject(_zip({'manifest.json': _manifest(99), 'recipes.json': []}));
+      expect(msg, contains('newer version of SousBro'));
+      expect(
+        await reject(_zip({'manifest.json': _manifest(4, formatVersion: 2), 'recipes.json': []})),
+        contains('newer version'),
+      );
+    });
+
+    test('photo names that try to leave the photo folder are ignored', () async {
+      final r = recipeToBackupJson(_recipe('x'))..['image_path'] = '../../evil.jpg';
+      final f = File('${e.dir.path}/slip.sousbro')
+        ..writeAsBytesSync(
+          _zip({
+            'manifest.json': _manifest(4),
+            'recipes.json': [r],
+            'images/../../evil.jpg': [1, 2, 3],
+          }),
+        );
+      final opened = await e.service.open(f);
+      expect(opened.content.recipes.single.imagePath, isNull);
+      expect(opened.content.photos, isEmpty);
+      await e.service.restore(opened, RestoreMode.merge);
+      await opened.close();
+      expect(File('${e.dir.path}/evil.jpg').existsSync(), isFalse);
+    });
+  });
+
+  test('secrets are never in the archive', () async {
+    const secret = 'AIzaSy-THIS-IS-A-SECRET-KEY';
+    final e = await _env({
+      // Not allowlisted: must not be exported even if something ever wrote it here.
+      'ai_api_key_gemini': secret,
+      'some_token': secret,
+      // A base URL carrying credentials is dropped.
+      'ai_custom_base_url': 'https://user:$secret@llm.example/v1?key=$secret',
+      'ai_provider': 'custom',
+    });
+    await _fill(e);
+    final f = File('${e.dir.path}/s.sousbro');
+    await e.service.exportTo(f);
+    final archive = ZipDecoder().decodeBytes(f.readAsBytesSync());
+    for (final entry in archive) {
+      final text = latin1.decode(entry.readBytes()!);
+      expect(text.contains('SECRET'), isFalse, reason: entry.name);
+    }
+    final settings = jsonDecode(utf8.decode(archive.findFile('settings.json')!.readBytes()!)) as Map;
+    expect(settings.keys, unorderedEquals(['ai_provider']));
+    // A clean custom URL is kept.
+    expect(cleanSettings({'ai_custom_base_url': 'https://llm.example/v1'}), hasLength(1));
+    // The backup code never reads secure storage.
+    for (final src in Directory('lib/backup').listSync().whereType<File>()) {
+      expect(src.readAsStringSync().contains('secure_storage'), isFalse, reason: src.path);
+    }
+  });
+
+  test('a v3-era backup (no meal plan or grocery data) is migrated', () async {
+    final r = recipeToBackupJson(_recipe('old'))
+      ..remove('edited_at')
+      ..remove('image_path');
+    final f = File('${Directory.systemTemp.createTempSync().path}/v3.sousbro')
+      ..writeAsBytesSync(
+        _zip({
+          'manifest.json': _manifest(3),
+          'recipes.json': [r],
+          'translations.json': [
+            {'recipe_id': 'old', 'translation': _hindi('2026-02-01T00:00:00Z').toJson()},
+          ],
+          'settings.json': {'app_theme': 'amoled'},
+        }),
+      );
+    final e = await _env({});
+    final opened = await e.service.open(f);
+    expect(opened.manifest.schemaVersion, 3);
+    expect(opened.counts.planEntries, 0);
+    await e.service.restore(opened, RestoreMode.replaceAll);
+    await opened.close();
+    expect((await e.db.getRecipe('old'))!.title, 'Dal');
+    expect((await e.db.getTranslations('old')).single.title, 'दाल');
+    expect(e.prefs.getString('app_theme'), 'amoled');
+    // And a v1-era one (no translations either) still opens.
+    expect(migrateBackupFiles({'recipes.json': []}, 1)['translations.json'], isEmpty);
+  });
+
+  group('automatic backups', () {
+    test('keep the newest N, never touch other files', () {
+      final names = [
+        'SousBro-backup-2026-03-01.sousbro',
+        'SousBro-backup-2026-03-08.sousbro',
+        'notes.txt',
+        'SousBro-backup-2026-03-15.sousbro',
+        'SousBro-backup-2026-02-22.sousbro',
+      ];
+      expect(backupsToDelete(names, 2), ['SousBro-backup-2026-03-01.sousbro', 'SousBro-backup-2026-02-22.sousbro']);
+      expect(backupsToDelete(names, 5), isEmpty);
+    });
+
+    test('stale after 14 days or when there was never one', () {
+      final now = _t('2026-03-20T00:00:00Z');
+      expect(backupIsStale(null, now), isTrue);
+      expect(backupIsStale(_t('2026-03-07T00:00:00Z'), now), isFalse);
+      expect(backupIsStale(_t('2026-03-05T23:00:00Z'), now), isTrue);
+    });
+  });
+}

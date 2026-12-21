@@ -26,6 +26,30 @@ error screen. **Never paste your API key**, and remove anything personal from th
    flutter test
    ```
 
+## Releasing
+
+Releases are published with `scripts/release.sh` only (maintainers). Every release is a GitHub
+pre-release, and the in-app updater installs nothing without its `SHA256SUMS.txt`.
+
+```bash
+SOUSBRO_KEY_PROPERTIES=/path/to/key.properties scripts/release.sh 0.4.0-beta.1 notes.md
+```
+
+The script:
+
+1. Refuses if the working tree is dirty, the tag exists, or `flutter analyze`, `flutter test` or the
+   Android unit tests fail.
+2. Bumps `app/pubspec.yaml` to the version with the next build number.
+3. Builds the signed split APKs (arm64-v8a, armeabi-v7a, x86_64). The key properties file is read
+   only by Gradle, never by the script.
+4. Checks every APK's signing certificate SHA-256 against the release key's
+   (`RELEASE_CERT_SHA256` in the script) and aborts on any mismatch.
+5. Writes `SHA256SUMS.txt`, commits `chore: release vX`, tags `vX` and pushes both.
+6. Runs `gh release create vX --prerelease` with the APKs and checksums. Without a notes file it
+   opens `$EDITOR` first, and aborts on empty notes. It runs `./gradlew --stop` at the end.
+
+You need `gh` signed in and the Android SDK's `apksigner` (build-tools).
+
 ## Ground rules
 
 - No server, no accounts, no analytics. Everything runs on the phone.

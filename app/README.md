@@ -39,8 +39,7 @@ upgrade: bump it, build, then import a YouTube Short and an Instagram reel on a 
 
 - The first video import unpacks Python into app storage (a few seconds, shown as a stage).
 - Downloads go to `cacheDir/video/<import id>/` and are deleted after every import.
-- yt-dlp updates itself from GitHub weekly (Settings toggle). `--dart-define=SOUSBRO_FDROID=true`
-  turns that off by default.
+- yt-dlp updates itself from GitHub weekly (Settings toggle, on by default).
 - Native libs are extracted on install (`useLegacyPackaging`), as the library requires.
 
 ## Release builds
@@ -64,6 +63,10 @@ SOUSBRO_KEY_PROPERTIES=/path/to/your-key.properties flutter build apk --release 
 Without `SOUSBRO_KEY_PROPERTIES`, Gradle looks for `android/key.properties` (git-ignored). If neither
 exists, release builds are signed with the **debug key** and Gradle prints a warning: fine for CI and
 local testing, never for publishing. `*.jks`, `*.keystore` and `key.properties` are git-ignored.
+
+To publish a release, use `scripts/release.sh` (see [CONTRIBUTING.md](../CONTRIBUTING.md#releasing)):
+it builds with `SOUSBRO_KEY_PROPERTIES`, refuses APKs not signed with the release key and uploads
+`SHA256SUMS.txt`, which the in-app updater requires.
 
 R8 (minify and resource shrinking) is off for release builds: youtubedl-android ships no keep rules
 and relies on reflection and JNI.

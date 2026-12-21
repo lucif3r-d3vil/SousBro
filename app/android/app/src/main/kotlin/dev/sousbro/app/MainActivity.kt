@@ -21,6 +21,9 @@ class MainActivity : FlutterActivity() {
         ImportForegroundService.register(flutterEngine, this)
         CookTimers.register(flutterEngine, this)
         ShareText.register(flutterEngine, this)
+        FilesBridge.register(flutterEngine, this)
+        AppInfo.register(flutterEngine, this)
+        UpdateBridge.register(flutterEngine, this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "sousbro/theme").setMethodCallHandler { call, result ->
             if (call.method == "apply") {
                 val mode = call.argument<String>("mode") ?: "system"
@@ -65,6 +68,11 @@ class MainActivity : FlutterActivity() {
         ImportForegroundService.unregister(flutterEngine)
         CookTimers.unregister(flutterEngine)
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    @Deprecated("Activity result API needs a ComponentActivity; FlutterActivity still routes results here")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        if (!FilesBridge.onActivityResult(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun onResume() {

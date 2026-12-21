@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Files SousBro hands to other apps: a backup to share. Nothing else is exposed. -->
+<paths>
+    <cache-path name="backup" path="backup/" />
+</paths>

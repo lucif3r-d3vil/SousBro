@@ -4,6 +4,9 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'backup/auto_backup.dart';
+import 'backup/backup_service.dart';
+import 'backup/files_bridge.dart';
 import 'data/db/database.dart';
 import 'data/image_store.dart';
 import 'data/recipe.dart';
@@ -21,6 +24,7 @@ import 'import/video/video_engine.dart';
 import 'import/video/video_importer.dart';
 import 'import/web.dart';
 import 'settings/ai_settings.dart';
+import 'update/updater.dart';
 
 /// Overridden in main() and in the import worker with the opened instances.
 final sharedPrefsProvider = Provider<SharedPreferences>((ref) => throw UnimplementedError());
@@ -106,3 +110,13 @@ final recipesProvider = StreamProvider.autoDispose.family<List<RecipeSummary>, S
 final recipeProvider = FutureProvider.autoDispose.family<Recipe?, String>(
   (ref, id) => ref.watch(databaseProvider).getRecipe(id),
 );
+
+/// Backups (overridden in main(): it needs app directories and the installed version).
+final backupServiceProvider = Provider<BackupService?>((ref) => null);
+final autoBackupSettingsProvider = Provider<AutoBackupSettings>(
+  (ref) => AutoBackupSettings(ref.watch(sharedPrefsProvider)),
+);
+final filesBridgeProvider = Provider<FilesBridge>((ref) => const FilesBridge());
+
+/// In-app updates from GitHub Releases (overridden in main(); null in tests: no checks).
+final updaterProvider = Provider<Updater?>((ref) => null);
