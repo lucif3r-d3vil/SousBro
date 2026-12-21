@@ -38,6 +38,7 @@ sousbro/
 │   │   ├── cook/             # cook mode: timers, scaling, metric/US units
 │   │   ├── plan/             # meal plan: slots, week dates, providers
 │   │   ├── grocery/          # grocery list: name matching, aisles, merging, pantry staples
+│   │   ├── cookbooks/        # smart cookbook rules, sort and filters, cookbook providers
 │   │   ├── nutrition/        # nutrition estimates: USDA table, matching, grams, AI shortlist, plan totals
 │   │   ├── settings/         # AI provider settings + secure key store
 │   │   ├── backup/           # .sousbro backup format, export/restore, automatic backup (worker + rotation)
@@ -105,7 +106,15 @@ Recipe {
 - Units are canonical names: metric (`g`, `ml`, ...), US (`cup`, `tbsp`, `oz`, ...) and Indian kitchen measures (`katori`, `pinch`, ...).
 - Every import must store `source_url` and the creator handle when known. Never drop attribution. The one exception: Ask Bro's AI-created recipes (`extraction_method: ai_generated`, `source_platform: sousbro-ai`, `source_url` null). They show "AI-created recipe, not tested" until the user edits and saves them after the first save.
 - `extraction_method` (`schema` | `llm` | `video` | `ai_generated`) is stored with the recipe. `llm` and `video` mean the app shows a "check this import" hint.
-- App-only fields (drift v5, in backups, never in the Recipe JSON): `diet_mark` (the user's `veg`/`nonveg` choice; null = inferred from ingredients, eggs count as non-veg as per FSSAI, `lib/data/diet_mark.dart`) and `intro` ("About this dish", AI-written, `lib/data/recipe_intro.dart`). Ingredient emoji choices are a table by normalized name (`emoji_overrides`).
+- App-only fields (in backups, never in the Recipe JSON): `favourite` (drift v7, the heart), `diet_mark` (the user's `veg`/`nonveg` choice; null = inferred from ingredients, eggs count as non-veg as per FSSAI, `lib/data/diet_mark.dart`) and `intro` ("About this dish", AI-written, `lib/data/recipe_intro.dart`). Ingredient emoji choices are a table by normalized name (`emoji_overrides`).
+
+## Cookbooks
+
+- Local-only (drift v7: `cookbooks`, `cookbook_recipes`), never in the Recipe JSON. A recipe can be in several; deleting a cookbook (with Undo) never deletes recipes; a purged recipe leaves its cookbooks.
+- Cover: a picked photo copied into the image store as `cover-<uuid>` (in backups and shares; unused ones are deleted on app start), else the first added recipe's picture, else the emoji.
+- Smart cookbooks (`lib/cookbooks/smart.dart`, read-only, each can be hidden: `hidden_smart_cookbooks`): Favourites, Recently added (30 days), Quick (≤ 30 min), Veg (mark or inferred), AI-created, From Instagram, From YouTube.
+- "Save to…" (picker, "Recently added" always on): in the review editor (imports, Ask Bro, the share flow's editor) and as an action on the share flow's "Recipe saved" notification (`/import/<id>?saveTo=1`).
+- Sharing one cookbook: a `.sousbro` file with manifest `kind: cookbook` (one cookbook, its live recipes without hearts, their photos, nothing else). Opened from another app (VIEW/SEND content:// URIs, `OpenedFiles.kt` → `/open-file?token=`), it's copied in size-capped, validated like any backup, previewed and merged only after Import. A full backup opened this way is refused (restore it from Settings). A cookbook file is always merged, never replaces, and never touches settings, plan or list; the user's own hearts stay.
 
 ## Ingredient emojis and "About this dish"
 
@@ -166,7 +175,7 @@ Rules:
 ## Backup and restore
 
 - One `.sousbro` file (a zip): `manifest.json` (format, app version, DB schema version, created_at, counts), one JSON file per kind of data (recipes with tombstones and app fields, translations, meal plan, grocery list, aisle overrides, allowlisted settings) and `images/` (local photos). Format: `lib/backup/backup_format.dart`.
-- Format 2 added `diet_mark`, `intro` and `emoji_overrides.json`; format 3 added `nutrition_matches.json` (merge: newer `updated_at` wins). Formats 1 and 2 still restore.
+- Format 2 added `diet_mark`, `intro` and `emoji_overrides.json`; format 3 added `nutrition_matches.json` (merge: newer `updated_at` wins); format 5 added `cookbooks.json`, `cookbook_recipes.json`, `favourite` and manifest `kind` (`full` | `cookbook`). All older formats still restore.
 - **Never secrets.** Settings come from an allowlist of non-secret shared_preferences keys (`backupSettingKeys`); a custom base URL with credentials or a query is dropped; `lib/backup/` never touches secure storage. Tests enforce this.
 - Restore validates everything before writing: foreign or damaged files and newer schema/format versions are refused; older ones are migrated (`migrateBackupFiles`). Merge: by id, the newer `updated_at` wins (ties keep the phone's copy); local-only data stays. Replace all: a safety backup in app storage first (last 3 kept).
 - When the DB schema changes, add a step to `migrateBackupFiles` and a test for the older backup.
@@ -181,7 +190,7 @@ Rules:
 ## Roadmap (current phase first)
 
 - **Phase 0 – On-device import (now):** web importer, ingredient parser and LLM fallback ported to Dart; AI provider settings with your own key; video import (youtubedl-android + Gemini audio). Next: image and text import.
-- **Phase 1 – MVP app:** review/edit screen (done), backup/restore and in-app updates (done), recipe view, cookbooks, tags, search, scaler, metric/US toggle, cook mode with timers.
+- **Phase 1 – MVP app:** review/edit screen (done), backup/restore and in-app updates (done), cookbooks (done), recipe view, tags, search, scaler, metric/US toggle, cook mode with timers.
 - **Phase 2 – Plan:** meal planner (done: week view, slots, per-entry servings), merged grocery list (done: by aisle, Hindi/Marathi names, pantry staples, plain-text share), household sharing, widget.
 - **Phase 3 – Polish:** iOS and desktop builds, translation on import, nutrition (estimates done), "Ask AI" recipe edits, Mealie/Tandoor/Paprika import and export, fully local AI mode.
 
