@@ -338,7 +338,7 @@ void main() {
       final msg = await reject(_zip({'manifest.json': _manifest(99), 'recipes.json': []}));
       expect(msg, contains('newer version of SousBro'));
       expect(
-        await reject(_zip({'manifest.json': _manifest(6, formatVersion: 4), 'recipes.json': []})),
+        await reject(_zip({'manifest.json': _manifest(6, formatVersion: backupFormatVersion + 1), 'recipes.json': []})),
         contains('newer version'),
       );
     });
@@ -493,6 +493,60 @@ void main() {
     await o2.close();
     final m = await e.db.watchNutritionMatches().first;
     expect(m.map((k, v) => MapEntry(k, v.foodId)), {'paneer': 'paneer', 'besan': 'atta', 'kokum': null});
+  });
+
+  test('format 4: AI-created recipes and Preferences round-trip; the banner stays', () async {
+    final e = await _env({
+      'pref_diet': 'jain',
+      'pref_avoid': ['peanuts', 'mushrooms'],
+    });
+    final ai = Recipe(
+      id: 'ai1',
+      title: 'Bro palak paneer',
+      ingredientGroups: const [
+        IngredientGroup(items: [Ingredient(raw: '200 g paneer', quantity: 200, unit: 'g', item: 'paneer')]),
+      ],
+      steps: const [RecipeStep(text: 'Cook.')],
+      sourcePlatform: 'sousbro-ai',
+      extractionMethod: 'ai_generated',
+      createdAt: _t('2026-12-01T00:00:00Z'),
+      updatedAt: _t('2026-12-01T00:00:00Z'),
+    );
+    await e.db.saveRecipe(ai);
+    final file = File('${e.dir.path}/out/b.sousbro');
+    await e.service.exportTo(file);
+    final fresh = await _env({});
+    final opened = await fresh.service.open(file);
+    expect(opened.manifest.formatVersion, 4);
+    await fresh.service.restore(opened, RestoreMode.replaceAll);
+    await opened.close();
+    final back = (await fresh.db.getRecipe('ai1'))!;
+    expect(back.extractionMethod, 'ai_generated');
+    expect(back.sourceUrl, isNull);
+    expect(back.sourcePlatform, 'sousbro-ai');
+    expect(back.needsCheck, isTrue);
+    expect(fresh.prefs.getString('pref_diet'), 'jain');
+    expect(fresh.prefs.getStringList('pref_avoid'), ['peanuts', 'mushrooms']);
+  });
+
+  test('a format-3 backup restores: no Preferences, and no recipe can claim to be AI-created', () async {
+    final forged = recipeToBackupJson(_recipe('v3'))..['extraction_method'] = 'ai_generated';
+    final f = File('${Directory.systemTemp.createTempSync().path}/f3.sousbro')
+      ..writeAsBytesSync(
+        _zip({
+          'manifest.json': _manifest(6, formatVersion: 3),
+          'recipes.json': [forged, recipeToBackupJson(_recipe('v3b', method: 'llm'))],
+        }),
+      );
+    final e = await _env({});
+    final opened = await e.service.open(f);
+    expect(opened.manifest.formatVersion, 3);
+    await e.service.restore(opened, RestoreMode.merge);
+    await opened.close();
+    expect((await e.db.getRecipe('v3'))!.extractionMethod, isNull);
+    expect((await e.db.getRecipe('v3b'))!.extractionMethod, 'llm');
+    expect(e.prefs.getString('pref_diet'), isNull);
+    expect(e.prefs.getStringList('pref_avoid'), isNull);
   });
 
   test('a damaged intro or unknown diet mark is dropped, the recipe kept', () {

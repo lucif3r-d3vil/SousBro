@@ -3,8 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../providers.dart';
+import 'askbro/bro_widgets.dart';
 
-/// Bottom navigation: Recipes, Plan, Groceries. Each tab keeps its own state.
+/// Bottom navigation: Recipes, Plan, Groceries, Ask Bro. Each tab keeps its own state.
 class HomeShell extends ConsumerStatefulWidget {
   const HomeShell({super.key, required this.shell});
   final StatefulNavigationShell shell;
@@ -65,6 +66,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           icon: Icon(Icons.shopping_basket_outlined),
           selectedIcon: Icon(Icons.shopping_basket),
           label: 'Groceries',
+        ),
+        // The Buddy Toque mark as is (never recoloured); dimmed when not selected.
+        NavigationDestination(
+          icon: Opacity(opacity: 0.6, child: BroAvatar(size: 24)),
+          selectedIcon: BroAvatar(size: 24),
+          label: 'Ask Bro',
         ),
       ],
     ),

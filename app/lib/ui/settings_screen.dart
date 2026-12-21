@@ -290,6 +290,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const Divider(height: 48),
           ListTile(
             contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.tune),
+            title: const Text('Preferences'),
+            subtitle: const Text('Your diet and anything to avoid, for Ask Bro'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push('/settings/preferences'),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.backup_outlined),
             title: const Text('Backup & restore'),
             subtitle: const LastBackupText(),

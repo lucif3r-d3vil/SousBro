@@ -437,6 +437,18 @@ class AppDatabase extends _$AppDatabase {
     return terms.isEmpty ? null : terms.join(' ');
   }
 
+  /// Every recipe not deleted, whole (Ask Bro scores them offline). Newest first.
+  Future<List<Recipe>> activeRecipes() async {
+    final ids =
+        await (selectOnly(recipes)
+              ..addColumns([recipes.id])
+              ..where(recipes.deletedAt.isNull())
+              ..orderBy([OrderingTerm(expression: recipes.createdAt, mode: OrderingMode.desc)]))
+            .map((r) => r.read(recipes.id)!)
+            .get();
+    return [for (final id in ids) ?(await getRecipe(id))];
+  }
+
   Future<Recipe?> getRecipe(String id) async {
     final row = await (select(recipes)..where((r) => r.id.equals(id))).getSingleOrNull();
     if (row == null) return null;

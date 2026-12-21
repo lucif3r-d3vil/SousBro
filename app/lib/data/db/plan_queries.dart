@@ -180,6 +180,19 @@ extension PlanQueries on AppDatabase {
     );
   }
 
+  /// "Add missing to grocery list": manual items for [names] not on the list yet (same
+  /// normalized name). Returns how many were added.
+  Future<int> addMissingGroceryItems(Iterable<String> names) async {
+    final onList = {for (final g in await select(groceryItems).get()) g.key};
+    var added = 0;
+    for (final n in names) {
+      if (n.trim().isEmpty || !onList.add(normalizeName(n))) continue;
+      await addManualGroceryItem(n);
+      added++;
+    }
+    return added;
+  }
+
   Future<void> setGroceryChecked(String id, bool checked) =>
       (update(groceryItems)..where((g) => g.id.equals(id))).write(GroceryItemsCompanion(checked: Value(checked)));
 

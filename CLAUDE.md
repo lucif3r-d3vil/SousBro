@@ -103,8 +103,8 @@ Recipe {
 - Always keep `raw` on each ingredient so a bad parse never loses data. If parsing fails, `item` = `raw` and the other fields stay empty.
 - Ranges use `quantity_max`: "2-3 cloves garlic" is `quantity: 2, quantity_max: 3, unit: "clove"`.
 - Units are canonical names: metric (`g`, `ml`, ...), US (`cup`, `tbsp`, `oz`, ...) and Indian kitchen measures (`katori`, `pinch`, ...).
-- Every import must store `source_url` and the creator handle when known. Never drop attribution.
-- `extraction_method` (`schema` | `llm` | `video`) is stored with the recipe. `llm` and `video` mean the app shows a "check this import" hint.
+- Every import must store `source_url` and the creator handle when known. Never drop attribution. The one exception: Ask Bro's AI-created recipes (`extraction_method: ai_generated`, `source_platform: sousbro-ai`, `source_url` null). They show "AI-created recipe, not tested" until the user edits and saves them after the first save.
+- `extraction_method` (`schema` | `llm` | `video` | `ai_generated`) is stored with the recipe. `llm` and `video` mean the app shows a "check this import" hint.
 - App-only fields (drift v5, in backups, never in the Recipe JSON): `diet_mark` (the user's `veg`/`nonveg` choice; null = inferred from ingredients, eggs count as non-veg as per FSSAI, `lib/data/diet_mark.dart`) and `intro` ("About this dish", AI-written, `lib/data/recipe_intro.dart`). Ingredient emoji choices are a table by normalized name (`emoji_overrides`).
 
 ## Ingredient emojis and "About this dish"
