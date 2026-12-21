@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Partial wake lock while an import runs (15 min cap each), so a locked screen doesn't stop it. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Cook timers ring on time ("Alarms & reminders", user-granted on Android 12+). Not
+         USE_EXACT_ALARM: that one is for alarm-clock apps. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <application
         android:label="SousBro"
         android:name="${applicationName}"
@@ -42,6 +45,10 @@
             android:name=".ImportForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <!-- A cook timer is done: posts the "Timer done" notification. -->
+        <receiver
+            android:name=".CookTimerReceiver"
+            android:exported="false" />
         <!-- Share-to-import: no window (Theme.NoDisplay). It hands the link to ImportForegroundService,
              shows a Toast and finishes at once; progress and the result are notifications. -->
         <activity

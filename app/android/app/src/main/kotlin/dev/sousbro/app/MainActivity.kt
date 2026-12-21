@@ -19,6 +19,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         VideoBridge.register(flutterEngine, this)
         ImportForegroundService.register(flutterEngine, this)
+        CookTimers.register(flutterEngine, this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "sousbro/theme").setMethodCallHandler { call, result ->
             if (call.method == "apply") {
                 val mode = call.argument<String>("mode") ?: "system"
@@ -61,6 +62,7 @@ class MainActivity : FlutterActivity() {
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         ImportForegroundService.unregister(flutterEngine)
+        CookTimers.unregister(flutterEngine)
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
