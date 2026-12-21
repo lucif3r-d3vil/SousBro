@@ -13,6 +13,7 @@ It's an open alternative to RecipeBro, with three key differences:
 - **Everything happens on the device:** fetching pages, parsing schema.org data, ingredient parsing, AI extraction and storage.
 - **Bring your own key.** The user picks an OpenAI-compatible provider (Gemini, OpenRouter or a custom base URL) and enters their own API key. Keys for other providers may be stored too: they are fallbacks (see Import pipeline). The key lives in `flutter_secure_storage` only, never in `shared_preferences`, logs, error details or exports.
 - **Network:** HTTPS only, and only to the AI providers the user stored a key for (the selected one, then fallbacks; for OpenRouter that includes its public models list), and to the recipe sites the user shares (for YouTube that includes its oEmbed endpoint). Three exceptions use GitHub, and nothing else may use those hosts: yt-dlp updates for the video engine (`api.github.com`, `github.com`); the OCR language data (`github.com/tesseract-ocr/tessdata_fast|best`, redirected to `raw.githubusercontent.com`), downloaded only after the user agrees, with pinned SHA-256 checksums; and SousBro's own app updates (`api.github.com/repos/lucif3r-d3vil/SousBro/releases`, and release downloads from `github.com` redirected to `objects.githubusercontent.com` / `release-assets.githubusercontent.com`; `updateHosts` in `lib/update/updater.dart` checks every redirect). No cleartext, no analytics, no other hosts.
+- **Developer scripts are not the app:** `scripts/nutrition/build_nutrition.py` downloads the USDA FoodData Central CSVs from `fdc.nal.usda.gov` (pinned SHA-256, cached in `~/.cache/sousbro-fdc`, never committed). The app itself never contacts USDA; it only reads the bundled `assets/nutrition/foods.json`.
 - **Works without a key:** pages with schema.org recipe data import with no AI at all. Steps that need AI (LLM fallback, video) tell the user to add a free key in Settings.
 
 ## Repo layout
@@ -37,6 +38,7 @@ sousbro/
 │   │   ├── cook/             # cook mode: timers, scaling, metric/US units
 │   │   ├── plan/             # meal plan: slots, week dates, providers
 │   │   ├── grocery/          # grocery list: name matching, aisles, merging, pantry staples
+│   │   ├── nutrition/        # nutrition estimates: USDA table, matching, grams, AI shortlist, plan totals
 │   │   ├── settings/         # AI provider settings + secure key store
 │   │   ├── backup/           # .sousbro backup format, export/restore, automatic backup (worker + rotation)
 │   │   ├── update/           # in-app updates: GitHub releases, version compare, ABI pick, verified download
@@ -47,6 +49,7 @@ sousbro/
 ├── branding/                 # official logo + icons (Buddy Toque), see Branding
 ├── docs/                     # BACKLOG.md, testing.md
 ├── scripts/release.sh        # signed release: bump, build, cert check, SHA256SUMS.txt, tag, gh release
+├── scripts/nutrition/        # build_nutrition.py + foods.txt -> app/assets/nutrition/foods.json (USDA FDC)
 └── CLAUDE.md
 ```
 
@@ -109,6 +112,13 @@ Recipe {
 - Emojis come from an offline map (`lib/grocery/ingredient_emoji.dart`): phrases first, then the item's head noun; anything unsure falls back to its aisle icon, never a guessed emoji. Long-press sets the user's emoji for every recipe.
 - The intro prompt (`introSystemPrompt`, `introPromptVersion`) gets the recipe as delimited data only and runs through the AI chain with its cost rules. Any number in the intro must already be in the recipe (else one retry, then fail); a tip with such a number is dropped.
 
+## Nutrition estimates
+
+- Offline table `assets/nutrition/foods.json` (~400 foods per 100 g: kcal, protein, carbs, fat, fibre; portion weights; g/ml). Built only by `scripts/nutrition/build_nutrition.py` from the curated `scripts/nutrition/foods.txt` (SR Legacy, Foundation, FNDDS; `~` marks a proxy). Edit foods.txt and regenerate; never hand-edit the asset. Credit USDA FoodData Central (Settings licences).
+- Matching (`lib/nutrition/`): the user's choice (long-press → "Nutrition match") → the offline map (names and English/Hindi/Marathi synonyms via `normalizeName`; "boiled"/"cooked" lines prefer cooked foods) → a cached AI pick. Matches are stored by name in `nutrition_matches` (drift v6), never in the Recipe JSON.
+- AI matching (default on, Settings): one batched call per recipe through the AI chain with its cost rules, only when the nutrition card is first shown or right after an import, never in bulk. The model gets names and a local shortlist (`nutritionMatchSystemPrompt`, `nutritionMatchPromptVersion`) and may only return a shortlisted id or null; any number or other key is rejected.
+- Grams: mass directly, volume × density (katori 150 ml, bowl/glass 250 ml, spoon = tbsp), pieces by size; ranges use the lower bound; pinch/dash/drop = 0 and "to taste"/"for frying" lines are left out of the coverage. Always labelled "Estimate · based on X of Y ingredients"; under 50% coverage show "Not enough data", never a number. No targets, goals or judgemental colours.
+
 ## Import pipeline (on device)
 
 Every import, shared or pasted, runs in one place: `ImportForegroundService.kt`, a `dataSync` foreground service that owns a headless Flutter engine (`importWorkerMain`, `lib/import/worker/`).
@@ -156,7 +166,7 @@ Rules:
 ## Backup and restore
 
 - One `.sousbro` file (a zip): `manifest.json` (format, app version, DB schema version, created_at, counts), one JSON file per kind of data (recipes with tombstones and app fields, translations, meal plan, grocery list, aisle overrides, allowlisted settings) and `images/` (local photos). Format: `lib/backup/backup_format.dart`.
-- Format 2 added `diet_mark`, `intro` and `emoji_overrides.json`; format 1 backups still restore.
+- Format 2 added `diet_mark`, `intro` and `emoji_overrides.json`; format 3 added `nutrition_matches.json` (merge: newer `updated_at` wins). Formats 1 and 2 still restore.
 - **Never secrets.** Settings come from an allowlist of non-secret shared_preferences keys (`backupSettingKeys`); a custom base URL with credentials or a query is dropped; `lib/backup/` never touches secure storage. Tests enforce this.
 - Restore validates everything before writing: foreign or damaged files and newer schema/format versions are refused; older ones are migrated (`migrateBackupFiles`). Merge: by id, the newer `updated_at` wins (ties keep the phone's copy); local-only data stays. Replace all: a safety backup in app storage first (last 3 kept).
 - When the DB schema changes, add a step to `migrateBackupFiles` and a test for the older backup.
@@ -173,7 +183,7 @@ Rules:
 - **Phase 0 – On-device import (now):** web importer, ingredient parser and LLM fallback ported to Dart; AI provider settings with your own key; video import (youtubedl-android + Gemini audio). Next: image and text import.
 - **Phase 1 – MVP app:** review/edit screen (done), backup/restore and in-app updates (done), recipe view, cookbooks, tags, search, scaler, metric/US toggle, cook mode with timers.
 - **Phase 2 – Plan:** meal planner (done: week view, slots, per-entry servings), merged grocery list (done: by aisle, Hindi/Marathi names, pantry staples, plain-text share), household sharing, widget.
-- **Phase 3 – Polish:** iOS and desktop builds, translation on import, nutrition, "Ask AI" recipe edits, Mealie/Tandoor/Paprika import and export, fully local AI mode.
+- **Phase 3 – Polish:** iOS and desktop builds, translation on import, nutrition (estimates done), "Ask AI" recipe edits, Mealie/Tandoor/Paprika import and export, fully local AI mode.
 
 Don't build features from later phases unless asked.
 

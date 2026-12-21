@@ -8,6 +8,7 @@ import '../import/import_inbox.dart';
 import '../import/import_panel.dart';
 import '../import/import_service.dart';
 import '../import/ocr/tessdata.dart';
+import '../nutrition/nutrition_providers.dart';
 import '../providers.dart';
 import 'settings_ocr.dart';
 import 'editor/recipe_editor_screen.dart';
@@ -37,8 +38,15 @@ class _ImportResultScreenState extends ConsumerState<ImportResultScreen> {
     if (e != null && e.ok && e.savedRecipeId != null) {
       // Saved (share flow): it stays on the Imports screen for a day; open the editor on the recipe.
       if (mounted) context.pushReplacement('/recipe/${e.savedRecipeId}/edit');
+      unawaited(_matchNutrition(e.savedRecipeId!));
     }
     return e;
+  }
+
+  /// Right after an import: let the AI match this recipe's unknown ingredients (once).
+  Future<void> _matchNutrition(String id) async {
+    final r = await ref.read(databaseProvider).getRecipe(id);
+    if (r != null) await ref.read(aiMatchRunnerProvider).run(r);
   }
 
   Future<void> _remove() => ref.read(importInboxProvider).remove(widget.importId);
@@ -84,6 +92,7 @@ class _ImportResultScreenState extends ConsumerState<ImportResultScreen> {
             if (e.translation case final t?) unawaited(ref.read(databaseProvider).saveTranslation(saved.id, t));
             // Listed as saved on the Imports screen for a day.
             unawaited(ref.read(importInboxProvider).put(e.copyWith(savedRecipeId: saved.id, clearRecipe: true)));
+            unawaited(ref.read(aiMatchRunnerProvider).run(saved));
             context.pushReplacement('/recipe/${saved.id}');
           },
           onDiscard: (context) {

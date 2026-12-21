@@ -44,6 +44,7 @@ flutter:
     - assets/branding/
     - assets/fonts/OFL-Inter.txt
     - assets/fonts/OFL-BricolageGrotesque.txt
+    - assets/nutrition/foods.json
   fonts:
     - family: BricolageGrotesque
       fonts:

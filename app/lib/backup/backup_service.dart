@@ -78,6 +78,8 @@ class BackupService {
       groceryItems: await (db.select(db.groceryItems)..orderBy([(g) => OrderingTerm(expression: g.id)])).get(),
       aisleOverrides: await (db.select(db.aisleOverrides)..orderBy([(a) => OrderingTerm(expression: a.key)])).get(),
       emojiOverrides: await (db.select(db.emojiOverrides)..orderBy([(e) => OrderingTerm(expression: e.key)])).get(),
+      nutritionMatches:
+          await (db.select(db.nutritionMatches)..orderBy([(n) => OrderingTerm(expression: n.key)])).get(),
       settings: cleanSettings({for (final k in backupSettingKeys) k: prefs.get(k)}),
       photos: {for (final r in recipes) ?r.imagePath},
     );
@@ -123,6 +125,7 @@ class BackupService {
         await db.delete(db.groceryItems).go();
         await db.delete(db.aisleOverrides).go();
         await db.delete(db.emojiOverrides).go();
+        await db.delete(db.nutritionMatches).go();
       }
       final local = {
         for (final r in await (db.selectOnly(db.recipes)..addColumns([db.recipes.id, db.recipes.updatedAt])).get())
@@ -156,6 +159,12 @@ class BackupService {
       }
       for (final e in c.emojiOverrides) {
         await db.into(db.emojiOverrides).insert(e, mode: InsertMode.insertOrIgnore);
+      }
+      // Nutrition matches: by key, the newer one wins (ties keep the phone's).
+      final matches = {for (final m in await db.select(db.nutritionMatches).get()) m.key: m.updatedAt};
+      for (final n in c.nutritionMatches) {
+        final mine = matches[n.key];
+        if (mine == null || n.updatedAt.isAfter(mine)) await db.into(db.nutritionMatches).insertOnConflictUpdate(n);
       }
     });
 

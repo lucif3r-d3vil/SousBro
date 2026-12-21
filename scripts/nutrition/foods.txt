@@ -1,0 +1,417 @@
+# SousBro nutrition foods: curated from USDA FoodData Central (public domain, CC0).
+# One food per line: name | source:fdc_id | USDA description (checked by the generator) | synonyms | overrides
+# source: sr = SR Legacy, fd = Foundation, fn = FNDDS (survey). A leading ~ marks a proxy: the closest USDA
+# food for something USDA does not list (the app shows "matched to: <description>").
+# Synonyms: comma-separated English, Hindi and Marathi names (romanised or Devanagari).
+# Overrides: comma-separated portion=grams that replace or add USDA portion weights (Indian sizes),
+# and ml=grams per ml where USDA gives no volume measure.
+# Regenerate the asset with: python3 scripts/nutrition/build_nutrition.py
+onion|sr:170000|Onions, raw|red onion,white onion,pyaz,pyaaz,kanda,प्याज,कांदा
+spring onion|sr:170005|Onions, spring or scallions (includes tops and bulb), raw|scallion,green onion,hara pyaz,kanda paat,पातीचा कांदा
+shallot|sr:170499|Shallots, raw|sambar onion,small onion
+garlic|sr:169230|Garlic, raw|lehsun,lasun,lahsun,लहसुन,लसूण|clove=3
+ginger|sr:169231|Ginger root, raw|adrak,aale,adrakh,अदरक,आले|inch=6
+tomato|sr:170457|Tomatoes, red, ripe, raw, year round average|tamatar,tomatoes,टमाटर,टोमॅटो
+cherry tomato|sr:170457|Tomatoes, red, ripe, raw, year round average||piece=17
+potato|sr:170026|Potatoes, flesh and skin, raw|aloo,alu,batata,आलू,बटाटा|small=100,medium=150,large=250
+boiled potato|sr:170440|Potatoes, boiled, cooked without skin, flesh, without salt|cooked potato
+sweet potato|sr:168482|Sweet potato, raw, unprepared (Includes foods for USDA's Food Distribution Program)|shakarkand,ratale,रताळे
+carrot|sr:170393|Carrots, raw|gajar,गाजर
+cauliflower|sr:169986|Cauliflower, raw|gobi,phool gobi,phulkobi,फूलगोभी,फ्लॉवर
+cabbage|sr:169975|Cabbage, raw|patta gobi,kobi,पत्तागोभी,कोबी
+red cabbage|sr:169977|Cabbage, red, raw|purple cabbage
+broccoli|sr:170379|Broccoli, raw
+spinach|sr:168462|Spinach, raw|palak,palak leaf,पालक
+frozen spinach|sr:169287|Spinach, frozen, chopped or leaf, unprepared (Includes foods for USDA's Food Distribution Program)
+green pea|sr:170419|Peas, green, raw|matar,matar dana,vatana,hirve vatane,मटर
+frozen pea|sr:170016|Peas, green, frozen, unprepared (Includes foods for USDA's Food Distribution Program)|frozen green pea
+green bean|sr:169961|Beans, snap, green, raw|french bean,string bean,farasbi,फरसबी
+okra|sr:169260|Okra, raw|bhindi,bhendi,lady finger,ladyfinger,भिंडी,भेंडी
+eggplant|sr:169228|Eggplant, raw|brinjal,baingan,vangi,aubergine,बैंगन,वांगी
+green bell pepper|sr:170427|Peppers, sweet, green, raw|capsicum,green capsicum,shimla mirch,bell pepper,ढोबळी मिरची,शिमला मिर्च
+red bell pepper|sr:170108|Peppers, sweet, red, raw|red capsicum
+yellow bell pepper|sr:169383|Peppers, sweet, yellow, raw|yellow capsicum|piece=186
+green chilli|sr:170497|Peppers, hot chili, green, raw|green chili,hari mirch,hirvi mirchi,chilli,हरी मिर्च,हिरवी मिरची|piece=5
+red chilli fresh|sr:170106|Peppers, hot chili, red, raw|fresh red chilli|piece=5
+jalapeno|sr:168576|Peppers, jalapeno, raw|jalapeño
+cucumber|sr:168409|Cucumber, with peel, raw|kheera,kakdi,काकडी,खीरा
+zucchini|sr:169291|Squash, summer, zucchini, includes skin, raw|courgette
+pumpkin|sr:168448|Pumpkin, raw|kaddu,lal bhopla,भोपळा,कद्दू
+butternut squash|sr:169295|Squash, winter, butternut, raw
+bottle gourd|sr:169232|Gourd, white-flowered (calabash), raw|lauki,dudhi,ghiya,दुधी,लौकी
+bitter gourd|sr:168393|Balsam-pear (bitter gourd), pods, raw|karela,karle,करेला,कारले
+ridge gourd|sr:168414|Gourd, dishcloth (towelgourd), raw|turai,dodka,तुरई,दोडका
+drumstick|sr:170483|Drumstick pods, raw|moringa pod,shevga,sahjan,शेवगा
+moringa leaf|sr:168416|Drumstick leaves, raw|drumstick leaf
+radish|sr:169276|Radishes, raw
+mooli|sr:168451|Radishes, oriental, raw|daikon,white radish,mula,मूली,मुळा
+beetroot|sr:169145|Beets, raw|beet,chukandar,बीट
+mushroom|sr:169251|Mushrooms, white, raw|button mushroom,khumb
+sweet corn|sr:169998|Corn, sweet, yellow, raw|corn,corn kernel,makka,bhutta,मका
+frozen corn|sr:168544|Corn, sweet, white, frozen, kernels cut off cob, unprepared
+iceberg lettuce|sr:169248|Lettuce, iceberg (includes crisphead types), raw|lettuce
+romaine lettuce|sr:169247|Lettuce, cos or romaine, raw|romaine
+kale|sr:168421|Kale, raw
+celery|sr:169988|Celery, raw
+leek|sr:169246|Leeks, (bulb and lower leaf-portion), raw
+asparagus|sr:168389|Asparagus, raw
+fenugreek leaf|~sr:168462|Spinach, raw|methi,methi leaf,fresh methi,मेथी
+mustard green|sr:169256|Mustard greens, raw|sarson,sarson ka saag
+colocasia|sr:169308|Taro, raw|arbi,arvi,taro,अरबी
+yam|sr:170071|Yam, raw|suran,jimikand,सुरण
+raw banana|sr:168215|Plantains, green, raw|plantain,kacha kela,green banana
+jackfruit|sr:174687|Jackfruit, raw|kathal,phanas,फणस,कटहल
+amaranth leaf|sr:168385|Amaranth leaves, raw|chaulai,rajgira leaf,lal math,lal maath
+dill|sr:172233|Dill weed, fresh|shepu,suva,सोवा,शेपू
+mint|sr:173475|Spearmint, fresh|pudina,mint leaf,पुदीना
+coriander leaf|sr:169997|Coriander (cilantro) leaves, raw|cilantro,dhania,kothimbir,hara dhania,धनिया,कोथिंबीर|bunch=50,sprig=2
+parsley|sr:170416|Parsley, fresh
+basil|sr:172232|Basil, fresh|basil leaf,tulsi
+curry leaf|~sr:169997|Coriander (cilantro) leaves, raw|kadipatta,kadhipatta,kadi patta,कढीपत्ता,कढ़ी पत्ता|sprig=1,leaf=0.1
+lemongrass|sr:168573|Lemon grass (citronella), raw
+tomato puree|sr:170460|Tomato products, canned, puree, without salt added
+tomato paste|sr:170459|Tomato products, canned, paste, without salt added (Includes foods for USDA's Food Distribution Program)
+canned tomato|sr:170051|Tomatoes, red, ripe, canned, packed in tomato juice|chopped tomato,diced tomato,crushed tomato,tinned tomato
+tomato sauce|sr:170054|Tomato products, canned, sauce
+ketchup|sr:168556|Catsup|tomato ketchup
+sun dried tomato|sr:168567|Tomatoes, sun-dried
+olive|sr:169094|Olives, ripe, canned (small-extra large)|black olive
+green olive|sr:169096|Olives, pickled, canned or bottled, green
+avocado|sr:171705|Avocados, raw, all commercial varieties
+brussels sprout|sr:170383|Brussels sprouts, raw
+arugula|sr:169387|Arugula, raw|rocket
+bok choy|sr:170390|Cabbage, chinese (pak-choi), raw|pak choi
+bean sprout|sr:169957|Mung beans, mature seeds, sprouted, raw|moong sprout,sprout,sprouted moong
+snow pea|sr:170010|Peas, edible-podded, raw|sugar snap pea,snap pea
+turnip|sr:170465|Turnips, raw|shalgam
+parsnip|sr:170417|Parsnips, raw
+fennel bulb|sr:169385|Fennel, bulb, raw|fennel
+raw mango|~sr:169910|Mangos, raw|kachi kairi,kairi,green mango,कैरी
+tamarind|sr:167763|Tamarinds, raw|imli,chinch,tamarind pulp,tamarind paste,इमली,चिंच
+coconut|sr:170169|Nuts, coconut meat, raw|fresh coconut,grated coconut,nariyal,naral,khobra,नारियल,ओले खोबरे
+desiccated coconut|sr:170170|Nuts, coconut meat, dried (desiccated), not sweetened|dry coconut,dried coconut,sukha khobra,suka khobra,copra|ml=0.34
+coconut milk|sr:170173|Nuts, coconut milk, canned (liquid expressed from grated meat and water)|nariyal doodh
+coconut cream|sr:170580|Nuts, coconut cream, raw (liquid expressed from grated meat)
+coconut water|sr:170174|Nuts, coconut water (liquid from coconuts)
+apple|sr:171688|Apples, raw, with skin (Includes foods for USDA's Food Distribution Program)|seb,सफरचंद
+banana|sr:173944|Bananas, raw|kela,केळी,केला
+mango|sr:169910|Mangos, raw|aam,amba,आंबा,आम
+mango pulp|~sr:169910|Mangos, raw|aamras,mango puree
+orange|sr:169097|Oranges, raw, all commercial varieties|santra,narangi
+lemon|sr:167746|Lemons, raw, without peel|nimbu,limbu,लिंबू,नींबू
+lemon juice|sr:167747|Lemon juice, raw|nimbu ras,limbu ras
+lime|sr:168155|Limes, raw||piece=67
+lime juice|sr:168156|Lime juice, raw
+lemon zest|sr:167749|Lemon peel, raw|lemon rind,orange zest
+orange juice|sr:169098|Orange juice, raw (Includes foods for USDA's Food Distribution Program)
+pineapple|sr:169124|Pineapple, raw, all varieties|ananas
+papaya|sr:169926|Papayas, raw|papita
+pomegranate|sr:169134|Pomegranates, raw|anar,anaar,dalimb,pomegranate seed,pomegranate aril
+grape|sr:174683|Grapes, red or green (European type, such as Thompson seedless), raw|angoor,draksha
+strawberry|sr:167762|Strawberries, raw
+blueberry|sr:171711|Blueberries, raw
+raspberry|sr:167755|Raspberries, raw
+watermelon|sr:167765|Watermelon, raw|tarbooj,kalingad
+pear|sr:169118|Pears, raw|nashpati
+peach|sr:169928|Peaches, yellow, raw
+guava|sr:173044|Guavas, common, raw|amrood,peru
+chikoo|sr:167759|Sapodilla, raw|chiku,sapota
+medjool date|sr:168191|Dates, medjool|date,khajur,khajoor,खजूर
+deglet date|sr:171726|Dates, deglet noor
+raisin|sr:168165|Raisins, dark, seedless (Includes foods for USDA's Food Distribution Program)|kishmish,manuka,bedana,sultana
+dried apricot|sr:173941|Apricots, dried, sulfured, uncooked
+dried fig|sr:174665|Figs, dried, uncooked|anjeer,anjir
+dried cranberry|sr:171723|Cranberries, dried, sweetened (Includes foods for USDA's Food Distribution Program)|craisin
+cherry|sr:171719|Cherries, sweet, raw
+kiwi|sr:168153|Kiwifruit, green, raw|kiwifruit
+plum|sr:169949|Plums, raw
+apricot|sr:171697|Apricots, raw
+litchi|sr:169086|Litchis, raw|lychee
+custard apple|sr:168175|Sugar-apples, (sweetsop), raw|sitaphal
+amla|~sr:173030|Gooseberries, raw|indian gooseberry,awla,आवळा
+white rice|sr:169756|Rice, white, long-grain, regular, raw, unenriched|rice,chawal,tandul,uncooked rice,तांदूळ,चावल
+basmati rice|~sr:169756|Rice, white, long-grain, regular, raw, unenriched|basmati
+cooked rice|sr:169757|Rice, white, long-grain, regular, unenriched, cooked without salt|steamed rice,boiled rice,leftover rice,bhaat,भात
+brown rice|fd:2512380|Rice, brown, long grain, unenriched, raw||ml=0.78
+cooked brown rice|sr:169704|Rice, brown, long-grain, cooked (Includes foods for USDA's Food Distribution Program)
+sona masoori rice|~sr:169760|Rice, white, medium-grain, raw, unenriched|ponni rice,kolam rice,idli rice,short grain rice,arborio rice,sushi rice
+sticky rice|sr:168883|Rice, white, glutinous, unenriched, uncooked|glutinous rice
+rice flour|sr:169714|Rice flour, white, unenriched|chawal ka atta,tandulache pith
+poha|~sr:169756|Rice, white, long-grain, regular, raw, unenriched|flattened rice,beaten rice,rice flake,pohe,chivda,पोहे
+puffed rice|~sr:169756|Rice, white, long-grain, regular, raw, unenriched|murmura,kurmura,mamra
+atta|sr:168893|Wheat flour, whole-grain (Includes foods for USDA's Food Distribution Program)|whole wheat flour,wheat flour,gehun ka atta,kanik,chapati flour,आटा,कणिक
+maida|sr:168894|Wheat flour, white, all-purpose, enriched, bleached|all purpose flour,plain flour,flour,refined flour,मैदा
+bread flour|sr:168896|Wheat flour, white, bread, enriched|strong flour
+cake flour|sr:169723|Wheat flour, white, cake, enriched
+self raising flour|sr:168895|Wheat flour, white, all-purpose, self-rising, enriched|self rising flour
+rava|sr:169715|Semolina, enriched|semolina,sooji,suji,rawa,bombay rava,रवा,सूजी
+dalia|sr:170688|Bulgur, dry|broken wheat,bulgur,lapsi,godhuma rava
+oat|sr:173904|Cereals, oats, regular and quick, not fortified, dry|oats,rolled oat,oatmeal,quick oat
+cornstarch|sr:169698|Cornstarch|cornflour,corn flour,corn starch
+cornmeal|sr:169697|Cornmeal, whole-grain, yellow|makki ka atta,maize flour,polenta
+besan|sr:174288|Chickpea flour (besan)|gram flour,chickpea flour,chana flour,बेसन
+ragi flour|~sr:172023|Millet flour|ragi,nachni,finger millet,नाचणी
+bajra|sr:169702|Millet, raw|pearl millet,bajra flour,bajri,millet,बाजरी
+jowar|sr:169716|Sorghum grain|sorghum,jowar flour,jwari,ज्वारी
+quinoa|sr:168874|Quinoa, uncooked
+cooked quinoa|sr:168917|Quinoa, cooked
+barley|sr:170284|Barley, pearled, raw|jau
+couscous|sr:169699|Couscous, dry
+pasta|sr:169736|Pasta, dry, enriched|spaghetti,penne,macaroni,fusilli,linguine,fettuccine,noodle
+cooked pasta|sr:169737|Pasta, cooked, enriched, without added salt|cooked spaghetti
+egg noodle|sr:169731|Noodles, egg, dry, enriched
+rice noodle|sr:169742|Rice noodles, dry
+vermicelli|~sr:169736|Pasta, dry, enriched|sevai,seviyan,shevaya,शेवया
+white bread|sr:174924|Bread, white, commercially prepared (includes soft bread crumbs)|bread,bread slice,sandwich bread
+whole wheat bread|sr:172688|Bread, whole-wheat, commercially prepared|brown bread
+breadcrumb|sr:174928|Bread, crumbs, dry, grated, plain|bread crumb,panko
+pav|sr:172793|Rolls, dinner, plain, commercially prepared (includes brown-and-serve)|dinner roll,ladi pav,bun
+burger bun|sr:172796|Rolls, hamburger or hotdog, plain|hamburger bun,hot dog bun
+flour tortilla|sr:175037|Tortillas, ready-to-bake or -fry, flour, refrigerated|tortilla,wrap
+corn tortilla|sr:175036|Tortillas, ready-to-bake or -fry, corn
+pita|sr:174915|Bread, pita, white, enriched|pita bread
+chapati|sr:174075|Bread, chapati or roti, whole wheat, commercially prepared, frozen|roti,phulka,chapatti,पोळी,चपाती|piece=40
+sabudana|sr:169717|Tapioca, pearl, dry|sago,tapioca pearl,tapioca
+arrowroot|sr:170684|Arrowroot flour|arrowroot powder
+almond flour|sr:170567|Nuts, almonds|almond meal
+baking powder|sr:172803|Leavening agents, baking powder, double-acting, sodium aluminum sulfate
+baking soda|sr:175040|Leavening agents, baking soda|soda bicarbonate,bicarbonate of soda,cooking soda,meetha soda
+yeast|sr:175043|Leavening agents, yeast, baker's, active dry|dry yeast,instant yeast,active dry yeast
+puff pastry|sr:172790|Puff pastry, frozen, ready-to-bake
+toor dal|sr:172436|Pigeon peas (red gram), mature seeds, raw|arhar dal,tuvar dal,toor,tur dal,तूर डाळ,अरहर दाल
+moong dal|sr:174256|Mung beans, mature seeds, raw|mung dal,yellow moong dal,green moong,moong,whole moong,mung bean,मूग डाळ,मूंग दाल
+masoor dal|sr:174284|Lentils, pink or red, raw|red lentil,masoor,मसूर
+lentil|sr:172420|Lentils, raw|brown lentil,green lentil,whole masoor
+cooked lentil|sr:172421|Lentils, mature seeds, cooked, boiled, without salt
+urad dal|sr:174259|Mungo beans, mature seeds, raw|urad,black gram,udid dal,उडद डाळ,उड़द दाल
+chana dal|~sr:173756|Chickpeas (garbanzo beans, bengal gram), mature seeds, raw|split bengal gram,harbhara dal,चणा डाळ,चना दाल
+chickpea|sr:173756|Chickpeas (garbanzo beans, bengal gram), mature seeds, raw|chana,kabuli chana,chole,garbanzo,kala chana,kabuli chane,छोले,हरभरा
+cooked chickpea|sr:173757|Chickpeas (garbanzo beans, bengal gram), mature seeds, cooked, boiled, without salt|boiled chickpea,boiled chana,canned chickpea
+kidney bean|sr:173744|Beans, kidney, red, mature seeds, raw|rajma,राजमा
+cooked kidney bean|sr:175194|Beans, kidney, red, mature seeds, cooked, boiled, without salt|canned kidney bean,boiled rajma
+black bean|sr:173734|Beans, black, mature seeds, raw
+cooked black bean|sr:173735|Beans, black, mature seeds, cooked, boiled, without salt|canned black bean
+white bean|sr:175202|Beans, white, mature seeds, raw|cannellini bean,navy bean,haricot bean
+black eyed pea|sr:173758|Cowpeas, common (blackeyes, crowder, southern), mature seeds, raw|lobia,chawli,chawli bean,चवळी
+moth bean|sr:172425|Mothbeans, mature seeds, raw|matki,moth,मटकी
+soybean|sr:174270|Soybeans, mature seeds, raw|soya bean
+tofu|sr:172448|Tofu, firm, prepared with calcium sulfate and magnesium chloride (nigari)
+tempeh|sr:174272|Tempeh
+peanut|sr:172430|Peanuts, all types, raw|groundnut,moongphali,shengdana,शेंगदाणे,मूंगफली
+roasted peanut|sr:173806|Peanuts, all types, dry-roasted, without salt
+peanut butter|sr:172470|Peanut butter, smooth style, without salt
+soya chunk|sr:174275|Soy flour, defatted|soya chunks,soy chunk,nutrela,soya granule
+edamame|sr:168410|Edamame, frozen, unprepared
+almond|sr:170567|Nuts, almonds|badam,बदाम,बादाम|piece=1.2
+cashew|sr:170162|Nuts, cashew nuts, raw|kaju,काजू|piece=1.5,ml=0.58
+walnut|sr:170187|Nuts, walnuts, english|akhrot,akrod
+pistachio|sr:170184|Nuts, pistachio nuts, raw|pista
+pecan|sr:170182|Nuts, pecans
+hazelnut|sr:170581|Nuts, hazelnuts or filberts
+pine nut|sr:170591|Nuts, pine nuts, dried|chilgoza
+macadamia|sr:170178|Nuts, macadamia nuts, raw
+sesame seed|sr:170150|Seeds, sesame seeds, whole, dried|til,teel,sesame,तीळ,तिल
+flaxseed|sr:169414|Seeds, flaxseed|flax seed,alsi,javas,linseed
+chia seed|sr:170554|Seeds, chia seeds, dried|chia|ml=0.68
+pumpkin seed|sr:170556|Seeds, pumpkin and squash seed kernels, dried|pepita
+sunflower seed|sr:170562|Seeds, sunflower seed kernels, dried
+melon seed|~sr:170556|Seeds, pumpkin and squash seed kernels, dried|magaz,char magaz
+poppy seed|sr:171330|Spices, poppy seed|khus khus,khaskhas,khus
+makhana|sr:170149|Seeds, lotus seeds, dried|fox nut,lotus seed,phool makhana
+charoli|~sr:170567|Nuts, almonds|chironji
+tahini|sr:170189|Seeds, sesame butter, tahini, from roasted and toasted kernels (most common type)
+almond butter|sr:168588|Nuts, almond butter, plain, without salt added
+milk|sr:171265|Milk, whole, 3.25% milkfat, with added vitamin D|whole milk,full cream milk,doodh,dudh,दूध
+toned milk|sr:171267|Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D|2% milk,low fat milk
+skim milk|sr:171269|Milk, nonfat, fluid, with added vitamin A and vitamin D (fat free or skim)|skimmed milk
+buttermilk|sr:170874|Milk, buttermilk, fluid, cultured, lowfat|chaas,chaach,taak,mattha,ताक
+yogurt|sr:171284|Yogurt, plain, whole milk|curd,dahi,yoghurt,plain yogurt,दही
+greek yogurt|sr:171304|Yogurt, Greek, plain, whole milk|hung curd,chakka|ml=1.04
+cream|sr:170859|Cream, fluid, heavy whipping|heavy cream,whipping cream,double cream,fresh cream,malai,साय
+light cream|sr:170857|Cream, fluid, light (coffee cream or table cream)|single cream,cooking cream
+sour cream|sr:171257|Cream, sour, cultured
+butter|sr:173410|Butter, salted|salted butter,makhan,loni,लोणी,मक्खन
+unsalted butter|sr:173430|Butter, without salt|white butter
+ghee|sr:171314|Butter, Clarified butter (ghee)|clarified butter,toop,tup,साजूक तूप,तूप,घी|ml=0.91
+paneer|fn:2705740|Cheese, paneer|cottage cheese,पनीर
+khoya|~sr:173454|Milk, dry, whole, without added vitamin D|mawa,khoa,khava,खवा,मावा
+milk powder|sr:173454|Milk, dry, whole, without added vitamin D|dry milk,powdered milk
+condensed milk|sr:171275|Milk, canned, condensed, sweetened|sweetened condensed milk,milkmaid
+evaporated milk|sr:171276|Milk, canned, evaporated, with added vitamin D and without added vitamin A
+cheddar|fd:328637|Cheese, cheddar|cheddar cheese,cheese
+mozzarella|sr:170845|Cheese, mozzarella, whole milk|mozzarella cheese,pizza cheese
+parmesan|sr:171247|Cheese, parmesan, grated|parmigiano,parmesan cheese,parmigiano reggiano
+cream cheese|sr:173418|Cheese, cream
+feta|sr:173420|Cheese, feta|feta cheese
+ricotta|sr:170851|Cheese, ricotta, whole milk
+processed cheese|sr:170853|Cheese, pasteurized process, American, fortified with vitamin D|cheese slice,american cheese,amul cheese
+goat cheese|sr:173435|Cheese, goat, soft type|chevre
+swiss cheese|sr:171251|Cheese, swiss
+gouda|sr:171241|Cheese, gouda
+mascarpone|~sr:173418|Cheese, cream
+whipped cream|sr:170860|Cream, whipped, cream topping, pressurized
+ice cream|sr:167575|Ice creams, vanilla|vanilla ice cream|ml=0.56
+soy milk|sr:172446|Soymilk, original and vanilla, unfortified|soya milk
+almond milk|sr:174832|Beverages, almond milk, unsweetened, shelf stable
+oat milk|fn:2705412|Oat milk
+egg|sr:171287|Egg, whole, raw, fresh|eggs,anda,ande,अंडी,अंडा|piece=50,large=50,medium=44,small=38
+egg white|sr:172183|Egg, white, raw, fresh||piece=33
+egg yolk|sr:172184|Egg, yolk, raw, fresh||piece=17
+chicken breast|sr:171077|Chicken, broiler or fryers, breast, skinless, boneless, meat only, raw|boneless chicken,chicken fillet
+chicken thigh|sr:173627|Chicken, broilers or fryers, dark meat, thigh, meat only, raw|boneless chicken thigh
+chicken|sr:171447|Chicken, broilers or fryers, meat and skin, raw|whole chicken,chicken with bone,murgh,kombdi,चिकन
+chicken drumstick|sr:173614|Chicken, broilers or fryers, dark meat, drumstick, meat only, raw|chicken leg
+chicken wing|sr:172390|Chicken, broilers or fryers, wing, meat and skin, raw
+chicken mince|sr:171116|Chicken, ground, raw|ground chicken,chicken keema
+mutton|sr:175303|Game meat, goat, raw|goat meat,goat,mutton curry cut,bakra
+lamb|sr:174370|Lamb, ground, raw|ground lamb,lamb mince,mutton keema,keema,kheema
+beef mince|sr:174036|Beef, ground, 80% lean meat / 20% fat, raw|ground beef,minced beef,beef
+pork|sr:167818|Pork, fresh, loin, whole, separable lean and fat, raw|pork loin
+bacon|sr:168277|Pork, cured, bacon, unprepared
+ham|sr:173864|Ham, sliced, regular (approximately 11% fat)
+sausage|sr:173859|Sausage, pork, chorizo, link or ground, raw
+turkey|sr:171081|Turkey, whole, meat and skin, raw
+fish|~sr:175176|Fish, tilapia, raw|fish fillet,machli,masa,मासे,मछली,tilapia,basa,white fish
+salmon|sr:175167|Fish, salmon, Atlantic, farmed, raw
+canned tuna|sr:173709|Fish, tuna, light, canned in water, drained solids (Includes foods for USDA's Food Distribution Program)|tuna
+cod|sr:171955|Fish, cod, Atlantic, raw
+pomfret|~sr:173682|Fish, pompano, florida, raw|paplet,pomfret fish,पापलेट
+surmai|sr:175122|Fish, mackerel, king, raw|king fish,kingfish,seer fish
+mackerel|sr:175119|Fish, mackerel, Atlantic, raw|bangda,bangude,बांगडा
+sardine|sr:175139|Fish, sardine, Atlantic, canned in oil, drained solids with bone|tarli,mathi
+rohu|~sr:171952|Fish, carp, raw|carp,katla
+prawn|sr:175179|Crustaceans, shrimp, raw|shrimp,jhinga,kolambi,कोळंबी,झींगा
+crab|sr:174204|Crustaceans, crab, blue, raw
+squid|sr:174223|Mollusks, squid, mixed species, raw|calamari
+mussel|sr:174216|Mollusks, mussel, blue, raw
+anchovy|sr:174183|Fish, anchovy, european, canned in oil, drained solids
+oil|sr:171411|Oil, soybean, salad or cooking|vegetable oil,cooking oil,refined oil,tel,तेल
+olive oil|sr:171413|Oil, olive, salad or cooking|extra virgin olive oil
+sunflower oil|sr:171025|Oil, sunflower, linoleic, (approx. 65%)
+mustard oil|sr:172337|Oil, mustard|sarson ka tel
+coconut oil|sr:171412|Oil, coconut|khobrel tel
+sesame oil|sr:171016|Oil, sesame, salad or cooking|til oil,gingelly oil
+peanut oil|sr:171410|Oil, peanut, salad or cooking|groundnut oil,shengdana tel
+canola oil|sr:172336|Oil, canola|rapeseed oil
+rice bran oil|sr:171013|Oil, rice bran
+corn oil|sr:171029|Oil, corn, industrial and retail, all purpose salad or cooking
+margarine|sr:172346|Margarine, regular, 80% fat, composite, stick, with salt
+shortening|sr:171011|Shortening, household, soybean (partially hydrogenated)-cottonseed (partially hydrogenated)|vanaspati,dalda,vegetable shortening
+lard|sr:171401|Lard
+mayonnaise|sr:171009|Salad dressing, mayonnaise, regular|mayo
+sugar|sr:169655|Sugars, granulated|white sugar,caster sugar,granulated sugar,cheeni,sakhar,साखर,चीनी
+brown sugar|sr:168833|Sugars, brown|demerara sugar
+powdered sugar|sr:169656|Sugars, powdered|icing sugar,confectioners sugar
+jaggery|~sr:168833|Sugars, brown|gur,gud,goodh,gul,गूळ,गुड़
+honey|sr:169640|Honey|shahad,madh
+maple syrup|sr:169661|Syrups, maple
+corn syrup|sr:168837|Syrups, corn, light|golden syrup,glucose syrup
+molasses|sr:168820|Molasses
+dark chocolate|sr:170273|Chocolate, dark, 70-85% cacao solids||ml=0.7
+chocolate chip|sr:167976|Candies, semisweet chocolate|semisweet chocolate,chocolate
+milk chocolate|sr:167587|Candies, milk chocolate
+white chocolate|sr:167571|Candies, white chocolate
+cocoa powder|sr:169593|Cocoa, dry powder, unsweetened|cocoa,cacao powder
+vanilla extract|sr:173471|Vanilla extract|vanilla essence,vanilla
+gelatin|sr:169599|Gelatins, dry powder, unsweetened|gelatine|ml=0.47
+agar|sr:170090|Seaweed, agar, dried|agar agar,china grass
+custard powder|~sr:169698|Cornstarch
+jam|sr:169641|Jams and preserves|jelly,fruit jam
+salt|sr:173468|Salt, table|kala namak,black salt,rock salt,sendha namak,sea salt,namak,meeth,मीठ,नमक
+water|sr:173647|Beverages, water, tap, drinking|pani,paani,warm water,ice,पाणी,पानी
+black pepper|sr:170931|Spices, pepper, black|pepper,kali mirch,miri,peppercorn,black pepper powder,काळी मिरी
+jeera|sr:170923|Spices, cumin seed|cumin,cumin seed,jeera powder,cumin powder,jira,जीरा,जिरे
+coriander powder|sr:170922|Spices, coriander seed|coriander seed,dhania powder,dhaniya powder,dhane,धने पावडर,धनिया पाउडर
+haldi|sr:172231|Spices, turmeric, ground|turmeric,turmeric powder,halad,हळद,हल्दी
+red chilli powder|~sr:170932|Spices, pepper, red or cayenne|chilli powder,lal mirch,lal tikhat,mirchi powder,cayenne,chili powder,लाल मिर्च,लाल तिखट
+kashmiri chilli powder|~sr:171329|Spices, paprika|kashmiri mirch,kashmiri lal mirch,degi mirch
+paprika|sr:171329|Spices, paprika|smoked paprika
+dried red chilli|~sr:170932|Spices, pepper, red or cayenne|whole red chilli,dry red chilli,sukhi lal mirch,byadgi chilli,chilli flake,red chilli flake,chili flake|piece=0.5
+garam masala|~sr:170924|Spices, curry powder|गरम मसाला
+curry powder|sr:170924|Spices, curry powder|sambar powder,pav bhaji masala,chole masala,biryani masala,goda masala,kitchen king,chaat masala,rasam powder
+cardamom|sr:170919|Spices, cardamom|elaichi,veldoda,green cardamom,cardamom powder,वेलची,इलायची|piece=0.2
+clove spice|sr:171321|Spices, cloves, ground|laung,lavang,लवंग|piece=0.1
+cinnamon|sr:171320|Spices, cinnamon, ground|dalchini,cinnamon stick,दालचिनी|stick=2.6,inch=1
+bay leaf|sr:170917|Spices, bay leaf|tej patta,tamalpatra,तमालपत्र,तेज पत्ता|piece=0.2,leaf=0.2
+nutmeg|sr:171326|Spices, nutmeg, ground|jaiphal
+mace|sr:170927|Spices, mace, ground|javitri
+fennel seed|sr:171323|Spices, fennel seed|saunf,badishep,बडीशेप,सौंफ
+fenugreek seed|sr:171324|Spices, fenugreek seed|methi seed,methi dana,मेथी दाणे
+kasuri methi|~sr:171324|Spices, fenugreek seed|dried fenugreek leaf,kasoori methi
+mustard seed|sr:170929|Spices, mustard seed, ground|rai,mohari,sarson seed,mustard,मोहरी,राई
+ajwain|~sr:170918|Spices, caraway seed|carom seed,ova,owa,ओवा,अजवाइन
+caraway seed|sr:170918|Spices, caraway seed
+star anise|~sr:171316|Spices, anise seed|chakri phool,badiyan
+anise seed|sr:171316|Spices, anise seed
+saffron|sr:170934|Spices, saffron|kesar,केसर
+dry ginger powder|sr:170926|Spices, ginger, ground|sonth,saunth,sunth,ground ginger,ginger powder
+garlic powder|sr:171325|Spices, garlic powder
+onion powder|sr:171327|Spices, onion powder
+oregano|sr:171328|Spices, oregano, dried|dried oregano,italian seasoning,mixed herb
+thyme|sr:170938|Spices, thyme, dried|dried thyme
+fresh thyme|sr:173470|Thyme, fresh
+rosemary|sr:171333|Spices, rosemary, dried|dried rosemary
+fresh rosemary|sr:173473|Rosemary, fresh
+dried basil|sr:171317|Spices, basil, dried
+dried parsley|sr:170930|Spices, parsley, dried
+dried dill|sr:171322|Spices, dill weed, dried
+sage|sr:170935|Spices, sage, ground
+allspice|sr:171315|Spices, allspice, ground
+prepared mustard|sr:172234|Mustard, prepared, yellow|dijon mustard,yellow mustard,mustard paste
+soy sauce|sr:174277|Soy sauce made from soy and wheat (shoyu)|soya sauce,dark soy sauce,light soy sauce
+vinegar|sr:172237|Vinegar, distilled|white vinegar,rice vinegar,sirka
+apple cider vinegar|sr:173469|Vinegar, cider
+balsamic vinegar|sr:172241|Vinegar, balsamic
+worcestershire sauce|sr:171610|Sauce, worcestershire
+hot sauce|sr:174527|Sauce, ready-to-serve, pepper or hot|sriracha,chilli sauce,green chilli sauce,red chilli sauce,tabasco
+fish sauce|sr:174531|Sauce, fish, ready-to-serve
+oyster sauce|sr:174529|Sauce, oyster, ready-to-serve
+hoisin sauce|sr:172886|Sauce, hoisin, ready-to-serve
+bbq sauce|sr:174523|Sauce, barbecue|barbecue sauce
+salsa|sr:174524|Sauce, salsa, ready-to-serve
+pesto|sr:171579|Sauce, pesto, ready-to-serve, refrigerated
+hummus|sr:174289|Hummus, commercial
+chicken stock|sr:172884|Soup, stock, chicken, home-prepared|chicken broth,stock,broth
+vegetable stock|sr:171583|Soup, vegetable broth, ready to serve|vegetable broth,veg stock
+beef stock|sr:172883|Soup, stock, beef, home-prepared|beef broth
+stock cube|sr:171613|Soup, bouillon cubes and granules, low sodium, dry|bouillon cube,maggi cube,bouillon
+red wine|sr:173190|Alcoholic beverage, wine, table, red
+white wine|sr:174837|Alcoholic beverage, wine, table, white
+beer|sr:168746|Alcoholic beverage, beer, regular, all
+rum|sr:174817|Alcoholic beverage, distilled, rum, 80 proof
+coffee|sr:171890|Beverages, coffee, brewed, prepared with tap water|brewed coffee
+instant coffee|sr:171893|Beverages, coffee, instant, regular, powder|coffee powder
+tea|sr:173227|Beverages, tea, black, brewed, prepared with tap water|chai,brewed tea
+tea leaf|~sr:173230|Beverages, tea, instant, unsweetened, powder|tea powder,chai patti|ml=0.4
+boiled egg|sr:173424|Egg, whole, cooked, hard-boiled|cooked egg,hard boiled egg,hard-boiled egg,ubla anda|piece=50
+cooked chicken|sr:171477|Chicken, broilers or fryers, breast, meat only, cooked, roasted|shredded chicken,roast chicken,leftover chicken,grilled chicken
+mixed vegetable|sr:170471|Vegetables, mixed, frozen, unprepared|frozen mixed vegetable,mixed veg,mix veg|ml=0.57
+muskmelon|sr:169092|Melons, cantaloupe, raw|cantaloupe,kharbooja,kharbuja
+blackberry|sr:173946|Blackberries, raw
+caper|sr:172238|Capers, canned
+pickle|sr:168558|Pickles, cucumber, dill or kosher dill|gherkin,dill pickle
+miso|sr:172442|Miso|miso paste
+spirit|sr:174815|Alcoholic beverage, distilled, all (gin, rum, vodka, whiskey) 80 proof|vodka,whiskey,whisky,gin,brandy,tequila
+popcorn|sr:167959|Snacks, popcorn, air-popped|popcorn kernel,makai
+marshmallow|sr:167995|Candies, marshmallows
+whole wheat pasta|sr:169738|Pasta, whole-wheat, dry (Includes foods for USDA's Food Distribution Program)|wholewheat pasta
+cooked oat|sr:173905|Cereals, oats, regular and quick, unenriched, cooked with water (includes boiling and microwaving), without salt|porridge,cooked oatmeal
+tuna steak|sr:175159|Fish, tuna, fresh, yellowfin, raw|fresh tuna,ahi tuna
+apple juice|sr:173933|Apple juice, canned or bottled, unsweetened, without added ascorbic acid
+grapefruit|sr:173033|Grapefruit, raw, pink and red and white, all areas
+tomato juice|sr:170545|Tomato juice, canned, without salt added
+cracker|sr:172746|Crackers, saltines (includes oyster, soda, soup)|saltine,cream cracker
+mosambi|~sr:169097|Oranges, raw, all commercial varieties|sweet lime,musambi
+soba noodle|sr:168906|Noodles, japanese, soba, dry|soba
+naan|fn:2707613|Bread, naan|nan
+idli|fn:2708346|Idli||piece=40
+dosa|fn:2708347|Dosa, plain||piece=80
+dal|fn:2707427|Dal|cooked dal,dal tadka,dal fry,varan,वरण,दाल
+cooked moong|fn:2707389|Mung beans, cooked|boiled moong,cooked mung bean
+upma|fn:2709128|Upma
+chutney|fn:2709309|Chutney|green chutney,coconut chutney,mint chutney,imli chutney
+cooked buckwheat|sr:170686|Buckwheat groats, roasted, cooked|kasha
+buckwheat|sr:170687|Buckwheat flour, whole-groat|kuttu atta,kuttu,buckwheat flour
+rose water|~sr:173647|Beverages, water, tap, drinking|kewra water,gulab jal
+ginger garlic paste|~sr:169230|Garlic, raw|adrak lehsun paste,aale lasun paste,garlic paste
+white pepper|sr:170933|Spices, pepper, white

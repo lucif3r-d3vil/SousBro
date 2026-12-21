@@ -12,6 +12,7 @@ import '../../providers.dart';
 import '../format.dart';
 import '../recipe_detail_screen.dart' show LanguageToggle;
 import '../ingredient_icon.dart';
+import '../nutrition_ui.dart';
 import 'scale_controls.dart';
 import 'timer_bar.dart';
 
@@ -244,9 +245,11 @@ class _IngredientsTab extends ConsumerWidget {
               style: big,
               onTap: () => onToggle('$gi-$ii'),
               leading: showEmojis ? IngredientIconView(name: nameAt(gi, ii, i), size: 26) : null,
-              onLongPress: showEmojis ? () => editIngredientEmoji(context, ref, nameAt(gi, ii, i)) : null,
+              onLongPress: () => ingredientLongPress(context, ref, nameAt(gi, ii, i)),
             ),
         ],
+        if (recipe.ingredientGroups.isNotEmpty)
+          NutritionSummaryLine(recipe: scaleFor, factor: ref.watch(recipeScaleProvider(scaleFor.id))),
       ],
     );
   }
