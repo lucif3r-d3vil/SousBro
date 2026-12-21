@@ -77,6 +77,7 @@ class BackupService {
       planEntries: await (db.select(db.mealPlanEntries)..orderBy([(e) => OrderingTerm(expression: e.id)])).get(),
       groceryItems: await (db.select(db.groceryItems)..orderBy([(g) => OrderingTerm(expression: g.id)])).get(),
       aisleOverrides: await (db.select(db.aisleOverrides)..orderBy([(a) => OrderingTerm(expression: a.key)])).get(),
+      emojiOverrides: await (db.select(db.emojiOverrides)..orderBy([(e) => OrderingTerm(expression: e.key)])).get(),
       settings: cleanSettings({for (final k in backupSettingKeys) k: prefs.get(k)}),
       photos: {for (final r in recipes) ?r.imagePath},
     );
@@ -121,6 +122,7 @@ class BackupService {
         await db.delete(db.recipes).go();
         await db.delete(db.groceryItems).go();
         await db.delete(db.aisleOverrides).go();
+        await db.delete(db.emojiOverrides).go();
       }
       final local = {
         for (final r in await (db.selectOnly(db.recipes)..addColumns([db.recipes.id, db.recipes.updatedAt])).get())
@@ -151,6 +153,9 @@ class BackupService {
       }
       for (final a in c.aisleOverrides) {
         await db.into(db.aisleOverrides).insert(a, mode: InsertMode.insertOrIgnore);
+      }
+      for (final e in c.emojiOverrides) {
+        await db.into(db.emojiOverrides).insert(e, mode: InsertMode.insertOrIgnore);
       }
     });
 

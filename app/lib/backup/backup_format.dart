@@ -2,13 +2,14 @@
 /// recipes' local photos. It never holds API keys or other secrets: settings come from an
 /// allowlist of non-secret shared_preferences keys, and secure storage is never read.
 ///
-/// Layout (format 1):
+/// Layout (format 2; format 1 had no diet_mark, intro or emoji_overrides.json):
 ///   manifest.json        {format, format_version, app_version, schema_version, created_at, counts}
-///   recipes.json         [Recipe JSON + extraction_method, edited_at, image_path], tombstones too
+///   recipes.json         [Recipe JSON + extraction_method, edited_at, image_path, diet_mark, intro], tombstones too
 ///   translations.json    [{recipe_id, translation}]            (schema >= 3)
 ///   meal_plan.json       [{id, day, slot, position, recipe_id, note, servings, created_at}] (>= 4)
 ///   grocery.json         [{id, name, key, aisle, amount, checked, manual, sources, position, created_at}] (>= 4)
 ///   aisle_overrides.json [{key, aisle}]                        (>= 4)
+///   emoji_overrides.json [{key, emoji}]                        (>= 5)
 ///   settings.json        {key: value}, allowlisted keys only
 ///   `images/<name>`      local recipe photos (the file names in image_path)
 library;
@@ -20,11 +21,12 @@ import 'dart:typed_data';
 import 'package:archive/archive_io.dart';
 
 import '../data/db/database.dart';
+import '../data/diet_mark.dart';
 import '../data/recipe.dart';
 import '../data/translation.dart';
 
 const backupFormat = 'sousbro-backup';
-const backupFormatVersion = 1;
+const backupFormatVersion = 2;
 const backupExtension = '.sousbro';
 
 /// Caps that keep a hostile or broken file from filling memory or storage.
@@ -74,6 +76,9 @@ const _settingKinds = <String, _Kind>{
   'app_theme': _Kind.string,
   'unit_system': _Kind.string,
   'pantry_staples': _Kind.stringList,
+  'show_ingredient_emojis': _Kind.bool,
+  'accent_color': _Kind.string,
+  'auto_write_intros': _Kind.bool,
 };
 
 /// The allowlisted keys (for tests and the restore that clears them).
@@ -113,6 +118,7 @@ class BackupCounts {
     required this.planEntries,
     required this.groceryItems,
     required this.aisleOverrides,
+    required this.emojiOverrides,
     required this.photos,
     required this.settings,
   });
@@ -123,6 +129,7 @@ class BackupCounts {
   final int planEntries;
   final int groceryItems;
   final int aisleOverrides;
+  final int emojiOverrides;
   final int photos;
   final int settings;
 
@@ -133,6 +140,7 @@ class BackupCounts {
     'meal_plan_entries': planEntries,
     'grocery_items': groceryItems,
     'aisle_overrides': aisleOverrides,
+    'emoji_overrides': emojiOverrides,
     'photos': photos,
     'settings': settings,
   };
@@ -152,6 +160,7 @@ class BackupContent {
     required this.planEntries,
     required this.groceryItems,
     required this.aisleOverrides,
+    required this.emojiOverrides,
     required this.settings,
     required this.photos,
   });
@@ -161,6 +170,7 @@ class BackupContent {
   final List<PlanEntryRow> planEntries;
   final List<GroceryRow> groceryItems;
   final List<AisleOverrideRow> aisleOverrides;
+  final List<EmojiOverrideRow> emojiOverrides;
   final Map<String, Object> settings;
 
   /// Photo file names (in the archive when reading one, on disk when writing one).
@@ -173,6 +183,7 @@ class BackupContent {
     planEntries: planEntries.length,
     groceryItems: groceryItems.length,
     aisleOverrides: aisleOverrides.length,
+    emojiOverrides: emojiOverrides.length,
     photos: photos.length,
     settings: settings.length,
   );
@@ -187,6 +198,9 @@ class BackupContent {
     'grocery.json': [for (final g in groceryItems) _groceryToJson(g)],
     'aisle_overrides.json': [
       for (final a in aisleOverrides) {'key': a.key, 'aisle': a.aisle},
+    ],
+    'emoji_overrides.json': [
+      for (final e in emojiOverrides) {'key': e.key, 'emoji': e.emoji},
     ],
     'settings.json': settings,
   };
@@ -207,6 +221,8 @@ Map<String, Object?> recipeToBackupJson(Recipe r) => {
   'extraction_method': r.extractionMethod,
   'edited_at': _iso(r.editedAt),
   'image_path': r.imagePath,
+  'diet_mark': r.dietMark,
+  'intro': r.intro?.toJson(),
 };
 
 Recipe recipeFromBackupJson(Map<String, dynamic> j) {
@@ -216,7 +232,13 @@ Recipe recipeFromBackupJson(Map<String, dynamic> j) {
   return Recipe.fromJson(
     j,
     extractionMethod: j['extraction_method'] as String?,
-  ).copyWith(editedAt: _dateOrNull(j['edited_at']), imagePath: image != null && isSafeImageName(image) ? image : null);
+  ).copyWith(
+    editedAt: _dateOrNull(j['edited_at']),
+    imagePath: image != null && isSafeImageName(image) ? image : null,
+    // An unknown mark or a damaged intro is dropped, never the recipe.
+    dietMark: DietMark.fromKey(j['diet_mark'] as String?)?.key,
+    intro: RecipeIntro.tryFromJson(j['intro']),
+  );
 }
 
 Map<String, Object?> _planToJson(PlanEntryRow e) => {
@@ -290,6 +312,7 @@ Future<BackupCounts> writeBackup(
     planEntries: content.planEntries,
     groceryItems: content.groceryItems,
     aisleOverrides: content.aisleOverrides,
+    emojiOverrides: content.emojiOverrides,
     settings: content.settings,
     photos: photos,
   );
@@ -378,6 +401,8 @@ Map<String, Object?> migrateBackupFiles(Map<String, Object?> files, int fromSche
     out['grocery.json'] = const [];
     out['aisle_overrides.json'] = const [];
   }
+  // v4 -> v5: recipes gained diet_mark and intro (absent means null); emoji choices.
+  if (fromSchema < 5) out['emoji_overrides.json'] = const [];
   for (final name in _dataFiles) {
     out[name] ??= name == 'settings.json' ? const <String, Object?>{} : const [];
   }
@@ -390,6 +415,7 @@ const _dataFiles = [
   'meal_plan.json',
   'grocery.json',
   'aisle_overrides.json',
+  'emoji_overrides.json',
   'settings.json',
 ];
 
@@ -484,6 +510,11 @@ Future<OpenedBackup> openBackup(File file, {required int currentSchema}) async {
       for (final j in list('aisle_overrides.json'))
         AisleOverrideRow(key: j['key'] as String, aisle: j['aisle'] as String),
     ],
+    emojiOverrides: [
+      for (final j in list('emoji_overrides.json'))
+        if (j['key'] is String && j['emoji'] is String && _okEmoji(j['emoji'] as String))
+          EmojiOverrideRow(key: j['key'] as String, emoji: j['emoji'] as String),
+    ],
     settings: cleanSettings(files['settings.json']! as Map<String, dynamic>),
     photos: {
       for (final r in recipes)
@@ -492,3 +523,6 @@ Future<OpenedBackup> openBackup(File file, {required int currentSchema}) async {
   );
   return (manifest, content);
 }
+
+/// A picked emoji is short text (one emoji, maybe with modifiers), never a long string.
+bool _okEmoji(String e) => e.isNotEmpty && e.runes.length <= 16;

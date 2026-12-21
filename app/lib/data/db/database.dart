@@ -40,6 +40,9 @@ class Recipes extends Table {
   // v2: app-only, not in the Recipe JSON.
   DateTimeColumn get editedAt => dateTime().nullable()();
   TextColumn get imagePath => text().nullable()();
+  // v5: app-only. The user's veg/non-veg choice (null: inferred) and "About this dish" (JSON).
+  TextColumn get dietMark => text().nullable()();
+  TextColumn get intro => text().nullable()();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -138,6 +141,16 @@ class AisleOverrides extends Table {
   Set<Column> get primaryKey => {key};
 }
 
+/// v5: emojis the user picked for ingredients (long-press), by normalized name. Used everywhere.
+@DataClassName('EmojiOverrideRow')
+class EmojiOverrides extends Table {
+  TextColumn get key => text()();
+  TextColumn get emoji => text()();
+
+  @override
+  Set<Column> get primaryKey => {key};
+}
+
 @DriftDatabase(
   tables: [
     Recipes,
@@ -148,6 +161,7 @@ class AisleOverrides extends Table {
     MealPlanEntries,
     GroceryItems,
     AisleOverrides,
+    EmojiOverrides,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -160,7 +174,7 @@ class AppDatabase extends _$AppDatabase {
       driftDatabase(name: 'sousbro', native: const DriftNativeOptions(shareAcrossIsolates: true));
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -183,6 +197,11 @@ class AppDatabase extends _$AppDatabase {
         await m.createIndex(mealPlanEntriesDay);
         await m.createTable(groceryItems);
         await m.createTable(aisleOverrides);
+      }
+      if (from < 5) {
+        await m.addColumn(recipes, recipes.dietMark);
+        await m.addColumn(recipes, recipes.intro);
+        await m.createTable(emojiOverrides);
       }
     },
     beforeOpen: (details) async {
@@ -224,6 +243,8 @@ class AppDatabase extends _$AppDatabase {
         deletedAt: Value(r.deletedAt),
         editedAt: Value(r.editedAt),
         imagePath: Value(r.imagePath),
+        dietMark: Value(r.dietMark),
+        intro: Value(r.intro == null ? null : jsonEncode(r.intro!.toJson())),
       ),
     );
     // Children are replaced wholesale (ingredients go with their groups via cascade).
@@ -325,7 +346,13 @@ class AppDatabase extends _$AppDatabase {
   /// Live list of recipes, newest first. A non-empty [query] searches titles and ingredients.
   Stream<List<RecipeSummary>> watchRecipes({String query = ''}) {
     final match = ftsQuery(query);
-    const cols = 'r.id, r.title, r.image_url, r.image_path, r.source_author, r.source_platform, r.source_url';
+    const cols =
+        'r.id, r.title, r.image_url, r.image_path, r.source_author, r.source_platform, r.source_url, '
+        'r.servings, COALESCE(r.total_min, CASE WHEN r.prep_min IS NULL AND r.cook_min IS NULL THEN NULL '
+        'ELSE IFNULL(r.prep_min, 0) + IFNULL(r.cook_min, 0) END) AS time_min, r.cuisine, r.diet_mark, '
+        '(SELECT group_concat(item, char(10)) FROM (SELECT i.item FROM ingredients i '
+        'JOIN ingredient_groups g ON g.id = i.group_id WHERE g.recipe_id = r.id '
+        'ORDER BY g.position, i.position)) AS items';
     final sql = match == null
         ? 'SELECT $cols FROM recipes r WHERE r.deleted_at IS NULL ORDER BY r.created_at DESC'
         // A recipe has one search row per language: keep its best match once.
@@ -335,7 +362,7 @@ class AppDatabase extends _$AppDatabase {
     return customSelect(
       sql,
       variables: [if (match != null) Variable.withString(match)],
-      readsFrom: {recipes, recipeTranslations},
+      readsFrom: {recipes, recipeTranslations, ingredients, ingredientGroups},
     ).watch().map(
       (rows) => [
         for (final row in rows)
@@ -347,6 +374,11 @@ class AppDatabase extends _$AppDatabase {
             sourceAuthor: row.readNullable<String>('source_author'),
             sourcePlatform: row.readNullable<String>('source_platform'),
             sourceUrl: row.readNullable<String>('source_url'),
+            servings: row.readNullable<double>('servings'),
+            totalMin: row.readNullable<int>('time_min'),
+            cuisine: row.readNullable<String>('cuisine'),
+            dietMark: row.readNullable<String>('diet_mark'),
+            ingredientNames: row.readNullable<String>('items')?.split('\n') ?? const [],
           ),
       ],
     );
@@ -428,8 +460,32 @@ class AppDatabase extends _$AppDatabase {
       deletedAt: row.deletedAt,
       editedAt: row.editedAt,
       imagePath: row.imagePath,
+      dietMark: row.dietMark,
+      intro: row.intro == null ? null : RecipeIntro.tryFromJson(jsonDecode(row.intro!)),
     );
   }
+
+  /// Sets (or, with null, removes) a recipe's intro. Counts as a change (newer `updated_at`).
+  Future<void> setIntro(String id, RecipeIntro? intro) => (update(recipes)..where((r) => r.id.equals(id))).write(
+    RecipesCompanion(
+      intro: Value(intro == null ? null : jsonEncode(intro.toJson())),
+      updatedAt: Value(DateTime.now().toUtc()),
+    ),
+  );
+
+  /// The user's veg/non-veg choice ([DietMark.key]), or null to go back to the guess.
+  Future<void> setDietMark(String id, String? mark) => (update(recipes)..where((r) => r.id.equals(id))).write(
+    RecipesCompanion(dietMark: Value(mark), updatedAt: Value(DateTime.now().toUtc())),
+  );
+
+  /// The user's ingredient emojis, by normalized name.
+  Stream<Map<String, String>> watchEmojiOverrides() =>
+      select(emojiOverrides).watch().map((rows) => {for (final r in rows) r.key: r.emoji});
+
+  /// Remembers [emoji] for every ingredient named [key] (normalized); null forgets it.
+  Future<void> setEmojiOverride(String key, String? emoji) => emoji == null
+      ? (delete(emojiOverrides)..where((e) => e.key.equals(key))).go()
+      : into(emojiOverrides).insertOnConflictUpdate(EmojiOverrideRow(key: key, emoji: emoji));
 
   /// Soft delete (a tombstone) or, with null, undo it. Tombstones are purged by [purgeDeleted].
   Future<void> setDeleted(String id, DateTime? at) =>
