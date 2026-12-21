@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'accent.dart';
+
 /// Brand tokens from `branding/tokens.json`. Reference these; never hardcode brand hexes elsewhere.
 abstract final class Brand {
   static const tomato = Color(0xFFF2542D);
@@ -23,20 +25,32 @@ abstract final class Brand {
 }
 
 abstract final class BrandTheme {
-  static ThemeData get light => _build(Brightness.light);
-  static ThemeData get dark => _build(Brightness.dark);
+  static ThemeData get light => build(Brightness.light);
+  static ThemeData get dark => build(Brightness.dark);
 
   /// Dark with pure #000000 backgrounds and surfaces (saves power on OLED screens).
-  static ThemeData get amoled => _build(Brightness.dark, amoled: true);
+  static ThemeData get amoled => build(Brightness.dark, amoled: true);
 
-  static ThemeData _build(Brightness brightness, {bool amoled = false}) {
+  /// A theme with [accent] as its primary colour (Tomato by default). [wallpaper] is the phone's
+  /// own colour for this brightness, used when the accent is [Accent.wallpaper].
+  static ThemeData build(
+    Brightness brightness, {
+    bool amoled = false,
+    Accent accent = Accent.tomato,
+    Color? wallpaper,
+  }) {
     final isDark = brightness == Brightness.dark;
+    // Cards are the lightest dark surface: an accent that reads on them reads everywhere.
+    final darkCard = amoled ? Brand.amoledCard : const Color(0xFF2A2622);
+    final raw = accent == Accent.wallpaper && wallpaper != null ? wallpaper : accent.forBrightness(brightness);
+    // In dark themes the accent is also text (buttons, links), so it must read on the background.
+    final primary = fitAccent(raw, against: isDark ? darkCard : null);
     var scheme = ColorScheme.fromSeed(
-      seedColor: Brand.tomato,
+      seedColor: accent == Accent.tomato ? Brand.tomato : primary,
       brightness: brightness,
-      primary: isDark ? Brand.tomatoOnDark : Brand.tomato,
-      // Charcoal on Tomato in every theme: white on Tomato is only 3.2:1 (fails AA for normal text).
-      onPrimary: Brand.charcoal,
+      primary: primary,
+      // Charcoal or white, whichever meets AA (Charcoal on Tomato: white is only 3.2:1).
+      onPrimary: onAccent(primary),
       tertiary: Brand.herb,
       onTertiary: Colors.white,
       surface: isDark ? Brand.charcoal : Brand.cream,
@@ -61,7 +75,7 @@ abstract final class BrandTheme {
     // Outlined surfaces (cards, dialogs, sheets) on AMOLED, so they stand out from the black.
     final outline = amoled ? const BorderSide(color: Brand.amoledOutline) : BorderSide.none;
     // Small text in Tomato on Cream fails contrast: text-like accents use Charcoal on light.
-    final textAccent = isDark ? Brand.tomatoOnDark : Brand.charcoal;
+    final textAccent = isDark ? primary : Brand.charcoal;
 
     final base = ThemeData(
       useMaterial3: true,
@@ -98,11 +112,7 @@ abstract final class BrandTheme {
       ),
       cardTheme: CardThemeData(
         elevation: 0,
-        color: amoled
-            ? Brand.amoledCard
-            : isDark
-            ? const Color(0xFF2A2622)
-            : Colors.white,
+        color: isDark ? darkCard : Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: outline),
         clipBehavior: Clip.antiAlias,
       ),
