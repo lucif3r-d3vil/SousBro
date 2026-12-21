@@ -12,7 +12,7 @@ It's an open alternative to RecipeBro, with three key differences:
 - **Standalone Flutter app.** There is no server and no server mode. Don't add one, and don't add code paths that assume one.
 - **Everything happens on the device:** fetching pages, parsing schema.org data, ingredient parsing, AI extraction and storage.
 - **Bring your own key.** The user picks an OpenAI-compatible provider (Gemini, OpenRouter or a custom base URL) and enters their own API key. Keys for other providers may be stored too: they are fallbacks (see Import pipeline). The key lives in `flutter_secure_storage` only, never in `shared_preferences`, logs, error details or exports.
-- **Network:** HTTPS only, and only to the AI providers the user stored a key for (the selected one, then fallbacks; for OpenRouter that includes its public models list), and to the recipe sites the user shares (for YouTube that includes its oEmbed endpoint). Three exceptions use GitHub, and nothing else may use those hosts: yt-dlp updates for the video engine (`api.github.com`, `github.com`); the OCR language data (`github.com/tesseract-ocr/tessdata_fast|best`, redirected to `raw.githubusercontent.com`), downloaded only after the user agrees, with pinned SHA-256 checksums; and SousBro's own app updates (`api.github.com/repos/lucif3r-d3vil/SousBro/releases`, and release downloads from `github.com` redirected to `objects.githubusercontent.com` / `release-assets.githubusercontent.com`; `updateHosts` in `lib/update/updater.dart` checks every redirect). No cleartext, no analytics, no other hosts.
+- **Network:** HTTPS only, and only to the AI providers the user stored a key for (the selected one, then fallbacks; for OpenRouter that includes its public models list), and to the recipe sites the user shares (for YouTube that includes its oEmbed endpoint). Three exceptions use GitHub, and nothing else may use those hosts: yt-dlp updates for the video engine (`api.github.com`, `github.com`); the OCR language data (`github.com/tesseract-ocr/tessdata_fast|best`, redirected to `raw.githubusercontent.com`), downloaded only after the user agrees, with pinned SHA-256 checksums; and SousBro's own app updates (`api.github.com/repos/lucif3r-d3vil/SousBro/releases`, and release downloads from `github.com` redirected to `objects.githubusercontent.com` / `release-assets.githubusercontent.com`; `updateHosts` in `lib/update/updater.dart` checks every redirect). Discover (see below) searches YouTube through yt-dlp (the hosts yt-dlp already uses) and loads card thumbnails from `i.ytimg.com` only: URLs built from a validated video id, fetched only while the Discover screen is open, no cookies, no redirects, cached on disk with a size cap and evicted with the results; nothing else may use that host. No cleartext, no analytics, no other hosts.
 - **Developer scripts are not the app:** `scripts/nutrition/build_nutrition.py` downloads the USDA FoodData Central CSVs from `fdc.nal.usda.gov` (pinned SHA-256, cached in `~/.cache/sousbro-fdc`, never committed). The app itself never contacts USDA; it only reads the bundled `assets/nutrition/foods.json`.
 - **Works without a key:** pages with schema.org recipe data import with no AI at all. Steps that need AI (LLM fallback, video) tell the user to add a free key in Settings.
 
@@ -39,6 +39,7 @@ sousbro/
 │   │   ├── plan/             # meal plan: slots, week dates, providers
 │   │   ├── grocery/          # grocery list: name matching, aisles, merging, pantry staples
 │   │   ├── cookbooks/        # smart cookbook rules, sort and filters, cookbook providers
+│   │   ├── discover/         # Discover: taste profile, queries, filters, search cache + thumbnails
 │   │   ├── nutrition/        # nutrition estimates: USDA table, matching, grams, AI shortlist, plan totals
 │   │   ├── settings/         # AI provider settings + secure key store
 │   │   ├── backup/           # .sousbro backup format, export/restore, automatic backup (worker + rotation)
@@ -121,6 +122,13 @@ Recipe {
 - Emojis come from an offline map (`lib/grocery/ingredient_emoji.dart`): phrases first, then the item's head noun; anything unsure falls back to its aisle icon, never a guessed emoji. Long-press sets the user's emoji for every recipe.
 - The intro prompt (`introSystemPrompt`, `introPromptVersion`) gets the recipe as delimited data only and runs through the AI chain with its cost rules. Any number in the intro must already be in the recipe (else one retry, then fail); a tip with such a number is dropped.
 
+## Discover
+
+- `/discover` (from Ask Bro, and an icon on the home screen that only navigates there): recipe videos the user may like. Settings > Preferences: "Show Discover" (default on; off deletes its cache) and "Discover languages" (en/hi/mr).
+- Taste profile (`lib/discover/taste_profile.dart`), built on the phone from live recipes: cuisines, hero ingredients (never pantry basics), meal types, veg share, quick share, languages, plus Ask Bro's diet and avoid list. Never stored or sent; only 3–5 short search terms leave the phone (`buildDiscoverQueries`), never a term on the avoid list or against the diet. Hindi/Marathi versions ("… in hindi") only for languages the user saves at least 2 recipes in, while English is on.
+- Search: `VideoBridge.search` → yt-dlp `ytsearchN:<query>` with `--flat-playlist`, metadata only, no downloads. Nothing is searched until the screen opens: then automatically when the cache is a day old, or by pull-to-refresh. Hard caps: 5 searches per refresh, 15 results each, refreshes at least a minute apart and at most 6 a day. Offline or blocked (bot check, 429) stops at once, keeps the cached results and says so; never retried with tricks.
+- Cards are filtered on the phone, no AI: already imported (YouTube id of `source_url`), hidden, longer than `maxVideoMinutes` (Shorts stay), avoid list (title + snippet), diet (title), and a keyword check that it's a recipe. Import queues the normal background import (paste source: "Recipe ready to review", never auto-saved). "Not interested" hides the video and halves its query term's and channel's weight; 3 times mutes them. Feedback is in shared_preferences (`discover_feedback`), not in backups.
+
 ## Nutrition estimates
 
 - Offline table `assets/nutrition/foods.json` (~400 foods per 100 g: kcal, protein, carbs, fat, fibre; portion weights; g/ml). Built only by `scripts/nutrition/build_nutrition.py` from the curated `scripts/nutrition/foods.txt` (SR Legacy, Foundation, FNDDS; `~` marks a proxy). Edit foods.txt and regenerate; never hand-edit the asset. Credit USDA FoodData Central (Settings licences).
@@ -192,6 +200,7 @@ Rules:
 - **Phase 0 – On-device import (now):** web importer, ingredient parser and LLM fallback ported to Dart; AI provider settings with your own key; video import (youtubedl-android + Gemini audio). Next: image and text import.
 - **Phase 1 – MVP app:** review/edit screen (done), backup/restore and in-app updates (done), cookbooks (done), recipe view, tags, search, scaler, metric/US toggle, cook mode with timers.
 - **Phase 2 – Plan:** meal planner (done: week view, slots, per-entry servings), merged grocery list (done: by aisle, Hindi/Marathi names, pantry staples, plain-text share), household sharing, widget.
+- **Discover (done, asked for outside the phases):** recipe videos from the taste profile, see Discover.
 - **Phase 3 – Polish:** iOS and desktop builds, translation on import, nutrition (estimates done), "Ask AI" recipe edits, Mealie/Tandoor/Paprika import and export, fully local AI mode.
 
 Don't build features from later phases unless asked.
