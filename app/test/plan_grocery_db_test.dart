@@ -15,7 +15,9 @@ Recipe _recipe(String id, List<String> lines, {double? servings = 4}) => Recipe(
   id: id,
   title: 'Recipe $id',
   servings: servings,
-  ingredientGroups: [IngredientGroup(items: [for (final l in lines) parseIngredient(l)])],
+  ingredientGroups: [
+    IngredientGroup(items: [for (final l in lines) parseIngredient(l)]),
+  ],
   createdAt: _at,
   updatedAt: _at,
 );
@@ -41,11 +43,14 @@ void main() {
       await db.addPlanEntry(day: mon, slot: MealSlot.lunch, note: 'Leftovers');
       await db.addPlanEntry(day: '2026-12-28', slot: MealSlot.lunch, note: 'Next week');
       final entries = await week();
-      expect([for (final e in entries) (e.day, e.slot, e.title)], [
-        (mon, MealSlot.lunch, 'Leftovers'),
-        (mon, MealSlot.dinner, 'Recipe dal'),
-        ('2026-12-22', MealSlot.breakfast, 'Recipe poha'),
-      ]);
+      expect(
+        [for (final e in entries) (e.day, e.slot, e.title)],
+        [
+          (mon, MealSlot.lunch, 'Leftovers'),
+          (mon, MealSlot.dinner, 'Recipe dal'),
+          ('2026-12-22', MealSlot.breakfast, 'Recipe poha'),
+        ],
+      );
       expect(entries[1].factor, 1.5);
     });
 
@@ -54,10 +59,10 @@ void main() {
       await db.copyPlanEntry(id, day: '2026-12-23', slot: MealSlot.lunch);
       await db.movePlanEntry(id, day: '2026-12-24', slot: MealSlot.snack);
       final entries = await week();
-      expect([for (final e in entries) (e.day, e.slot, e.servings)], [
-        ('2026-12-23', MealSlot.lunch, 2.0),
-        ('2026-12-24', MealSlot.snack, 2.0),
-      ]);
+      expect(
+        [for (final e in entries) (e.day, e.slot, e.servings)],
+        [('2026-12-23', MealSlot.lunch, 2.0), ('2026-12-24', MealSlot.snack, 2.0)],
+      );
     });
 
     test('clear a day or a week', () async {
@@ -113,13 +118,16 @@ void main() {
       await db.addPlanEntry(day: mon, slot: MealSlot.lunch, recipeId: 'dal', servings: 8);
       await generate();
       items = await db.watchGrocery().first;
-      expect({for (final i in items) i.key: (i.checked, i.manual)}, {
-        'tomato': (true, false),
-        'onion': (false, false),
-        'dish soap': (true, true),
-        'toor dal': (true, false),
-        'poha': (false, false),
-      });
+      expect(
+        {for (final i in items) i.key: (i.checked, i.manual)},
+        {
+          'tomato': (true, false),
+          'onion': (false, false),
+          'dish soap': (true, true),
+          'toor dal': (true, false),
+          'poha': (false, false),
+        },
+      );
       expect(items.firstWhere((i) => i.key == 'toor dal').amount, '2 cup', reason: 'new amounts, old tick');
     });
 

@@ -6,14 +6,18 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../cook/cook_view.dart';
 import '../data/recipe.dart';
+import '../data/db/plan_queries.dart';
 import '../data/recipe_actions.dart';
 import '../data/translation.dart';
 import '../import/llm/translate.dart';
+import '../plan/plan_dates.dart';
+import '../plan/plan_providers.dart';
 import '../providers.dart';
 import '../theme/brand.dart';
 import 'cook/scale_controls.dart';
 import 'cook/timer_bar.dart';
 import 'format.dart';
+import 'plan/plan_dialogs.dart';
 import 'recipe_image.dart';
 
 class RecipeDetailScreen extends ConsumerWidget {
@@ -39,7 +43,7 @@ class RecipeDetailScreen extends ConsumerWidget {
   }
 }
 
-enum _Action { translate, duplicate, delete }
+enum _Action { plan, translate, duplicate, delete }
 
 class _RecipeView extends ConsumerStatefulWidget {
   const _RecipeView({required this.recipe});
@@ -115,6 +119,33 @@ class _RecipeViewState extends ConsumerState<_RecipeView> {
     }
   }
 
+  /// Day + slot + servings (starting from the servings shown on the page).
+  Future<void> _addToPlan(BuildContext context, WidgetRef ref) async {
+    final base = recipe.servings;
+    final factor = ref.read(recipeScaleProvider(recipe.id));
+    final hasBase = base != null && base > 0;
+    final t = await showPlanTargetDialog(
+      context,
+      title: 'Add to plan',
+      initialDay: ref.read(todayProvider),
+      askServings: true,
+      recipeServings: base,
+      initialServings: hasBase ? base * factor : factor,
+    );
+    if (t == null || !context.mounted) return;
+    await ref
+        .read(databaseProvider)
+        .addPlanEntry(day: dayKey(t.day), slot: t.slot, recipeId: recipe.id, servings: t.servings);
+    if (!context.mounted) return;
+    final router = GoRouter.of(context);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Added to ${t.slot.label.toLowerCase()} on ${dayLabel(t.day)}'),
+        action: SnackBarAction(label: 'Plan', onPressed: () => router.go('/plan')),
+      ),
+    );
+  }
+
   Future<void> _duplicate(BuildContext context, WidgetRef ref) async {
     final copy = await duplicateRecipe(ref.read(databaseProvider), ref.read(imageStoreProvider), recipe);
     if (!context.mounted) return;
@@ -182,11 +213,13 @@ class _RecipeViewState extends ConsumerState<_RecipeView> {
               ),
               PopupMenuButton<_Action>(
                 onSelected: (a) => switch (a) {
+                  _Action.plan => _addToPlan(context, ref),
                   _Action.translate => _translate(),
                   _Action.duplicate => _duplicate(context, ref),
                   _Action.delete => _delete(context, ref),
                 },
                 itemBuilder: (_) => const [
+                  PopupMenuItem(value: _Action.plan, child: Text('Add to plan')),
                   PopupMenuItem(value: _Action.translate, child: Text('Translate')),
                   PopupMenuItem(value: _Action.duplicate, child: Text('Duplicate')),
                   PopupMenuItem(value: _Action.delete, child: Text('Delete')),

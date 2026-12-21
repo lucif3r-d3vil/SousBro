@@ -20,6 +20,7 @@ class MainActivity : FlutterActivity() {
         VideoBridge.register(flutterEngine, this)
         ImportForegroundService.register(flutterEngine, this)
         CookTimers.register(flutterEngine, this)
+        ShareText.register(flutterEngine, this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "sousbro/theme").setMethodCallHandler { call, result ->
             if (call.method == "apply") {
                 val mode = call.argument<String>("mode") ?: "system"

@@ -34,6 +34,9 @@ sousbro/
 │   │   │   ├── video/                # VideoBridge (yt-dlp channel), video importer, engine updates
 │   │   │   ├── ocr/                  # on-device OCR fallback: Tesseract language data (pinned) + engine
 │   │   │   └── llm/                  # clients, prompts, extraction, trace, retries + fallbacks (retry.dart, ai_chain.dart), model lists
+│   │   ├── cook/             # cook mode: timers, scaling, metric/US units
+│   │   ├── plan/             # meal plan: slots, week dates, providers
+│   │   ├── grocery/          # grocery list: name matching, aisles, merging, pantry staples
 │   │   ├── settings/         # AI provider settings + secure key store
 │   │   ├── theme/            # brand tokens
 │   │   └── ui/               # screens
@@ -126,6 +129,13 @@ Rules:
 7. Retries and fallbacks (`retry.dart`, `ai_chain.dart`). Each model gets up to 3 tries on 429/500/503/504, timeouts and dropped connections (waits 2 s, 5 s, 12 s ±20%, or the provider's Retry-After up to 60 s); a used-up daily quota and other errors aren't retried. Then Gemini's fallback models (Settings; default `gemini-flash-latest`, `gemini-flash-lite-latest`, only those the key has), then the other providers with a stored key in Settings > Fallback order. Every attempt (provider, model, result) is in Details. **Cost safety:** a fallback never uses a paid model automatically. OpenRouter fallbacks must end in `:free` or have zero prompt and completion price in its models list; a custom provider is never a fallback. "Allow paid models in fallbacks" (default off) changes this. The selected provider's own model is always used as set, and Gemini with the user's key counts as free. OpenRouter video: base64 clips only to Gemini on Vertex, YouTube links only to AI Studio (`provider.only`).
 8. No Instagram login: SousBro never signs in to Instagram. A restricted reel (login wall, private, age) ends as `blocked` with "This reel is restricted by Instagram and can't be imported. Try pasting the recipe text instead." Never hardcode credentials or commit cookies.
 
+## Meal plan and grocery list
+
+- Local-only (drift v4: `meal_plan_entries`, `grocery_items`, `aisle_overrides`), never in the Recipe JSON. Pantry staples are a shared_preferences setting.
+- A plan entry's `servings` scales its recipe; for a recipe without servings it is a multiplier (`entryFactor`).
+- Entries of a soft-deleted recipe are hidden (Undo restores them) and go with the recipe when it's purged.
+- Regenerating the list replaces generated items, keeps manual ones, and keeps ticks of items still on the list (same normalized name + aisle).
+
 ## Deleting recipes
 
 - SousBro is standalone only: there is no sync. The device DB is the only copy.
@@ -136,7 +146,7 @@ Rules:
 
 - **Phase 0 – On-device import (now):** web importer, ingredient parser and LLM fallback ported to Dart; AI provider settings with your own key; video import (youtubedl-android + Gemini audio). Next: image and text import.
 - **Phase 1 – MVP app:** review/edit screen (done), recipe view, cookbooks, tags, search, scaler, metric/US toggle, cook mode with timers.
-- **Phase 2 – Plan:** meal planner, merged grocery list (by aisle or recipe), household sharing, widget.
+- **Phase 2 – Plan:** meal planner (done: week view, slots, per-entry servings), merged grocery list (done: by aisle, Hindi/Marathi names, pantry staples, plain-text share), household sharing, widget.
 - **Phase 3 – Polish:** iOS and desktop builds, translation on import, nutrition, "Ask AI" recipe edits, Mealie/Tandoor/Paprika import and export, F-Droid release, fully local AI mode.
 
 Don't build features from later phases unless asked.
