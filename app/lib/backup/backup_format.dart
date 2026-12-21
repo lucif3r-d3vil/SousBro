@@ -100,6 +100,8 @@ const _settingKinds = <String, _Kind>{
   'pref_diet': _Kind.string,
   'pref_avoid': _Kind.stringList,
   'hidden_smart_cookbooks': _Kind.stringList,
+  'discover_show': _Kind.bool,
+  'discover_languages': _Kind.stringList,
 };
 
 /// The allowlisted keys (for tests and the restore that clears them).

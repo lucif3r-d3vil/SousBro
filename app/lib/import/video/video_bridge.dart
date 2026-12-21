@@ -29,6 +29,10 @@ abstract interface class VideoBridge {
   /// yt-dlp metadata (raw JSON map). No download.
   Future<Map<String, Object?>> getInfo(String url, {required String processId});
 
+  /// Discover: yt-dlp's flat YouTube search for [query], at most [limit] (≤ 20) entries of raw
+  /// metadata. No downloads.
+  Future<List<Map<String, Object?>>> search(String query, {required int limit, required String processId});
+
   /// Downloads one file picked by yt-dlp's [format] selector and [sort] order (no merging, no
   /// ffmpeg) into this import's cache folder as `<name>.<ext>`, and returns its path. Over
   /// [maxBytes] it fails without downloading.
@@ -120,6 +124,20 @@ class MethodChannelVideoBridge implements VideoBridge {
     }
     if (data is! Map<String, Object?>) throw const VideoBridgeError('yt-dlp returned no metadata');
     return data;
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> search(String query, {required int limit, required String processId}) async {
+    final out = await _call<String>('search', {'query': query, 'limit': limit, 'processId': processId});
+    final Object? data;
+    try {
+      data = jsonDecode(out ?? '');
+    } on FormatException {
+      throw const VideoBridgeError('yt-dlp returned no search results');
+    }
+    final entries = data is Map<String, Object?> ? data['entries'] : null;
+    if (entries is! List) return const [];
+    return [for (final e in entries) if (e is Map<String, Object?>) e];
   }
 
   @override

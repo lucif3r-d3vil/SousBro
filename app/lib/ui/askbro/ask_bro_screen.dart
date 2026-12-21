@@ -6,6 +6,7 @@ import '../../askbro/ask_prefs.dart';
 import '../../askbro/ask_query.dart';
 import '../../askbro/scorer.dart';
 import '../../data/recipe.dart';
+import '../../discover/discover_providers.dart';
 import '../../plan/plan_providers.dart';
 import '../../providers.dart';
 import 'bro_results.dart';
@@ -163,6 +164,15 @@ class _AskBroScreenState extends ConsumerState<AskBroScreen> {
               icon: const Icon(Icons.kitchen_outlined),
               label: const Text('What can I cook?'),
             ),
+            if (ref.watch(showDiscoverProvider)) ...[
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                key: const Key('ask-discover'),
+                onPressed: () => context.push('/discover'),
+                icon: const Icon(Icons.explore_outlined),
+                label: const Text('Discover recipe videos'),
+              ),
+            ],
           ] else ...[
             for (final (question, answer, skipped) in _history) ...[
               BroBubble(question),

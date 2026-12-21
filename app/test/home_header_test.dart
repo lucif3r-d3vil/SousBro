@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sousbro/data/recipe.dart';
 import 'package:sousbro/import/background_import.dart';
 import 'package:sousbro/import/import_inbox.dart';
@@ -34,9 +35,12 @@ void main() {
       testWidgets('header at ${width.toInt()}dp ($name): bigger lockup, aligned, no overflow', (tester) async {
         await tester.binding.setSurfaceSize(Size(width, 640));
         addTearDown(() => tester.binding.setSurfaceSize(null));
+        SharedPreferences.setMockInitialValues({}); // Discover on (the default): its icon is in the header
+        final prefs = await SharedPreferences.getInstance();
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
+              sharedPrefsProvider.overrideWithValue(prefs),
               recipesProvider.overrideWith((ref, q) => Stream.value(const <RecipeSummary>[])),
               backgroundImportProvider.overrideWithValue(BackgroundImport()),
               importInboxProvider.overrideWithValue(ImportInbox(Directory('/nonexistent-sousbro-test'))),

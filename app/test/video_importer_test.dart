@@ -122,6 +122,9 @@ class FakeBridge implements VideoBridge {
   @override
   Future<String> sha256(String path) async => 'sha';
   @override
+  Future<List<Map<String, Object?>>> search(String query, {required int limit, required String processId}) async =>
+      const [];
+  @override
   Future<void> retain(String processId, String importId) async => retainCalls.add(importId);
   @override
   Future<String?> findRetained(String importId, String name) async => retained['$importId/$name'];

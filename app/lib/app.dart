@@ -10,6 +10,7 @@ import 'theme/brand.dart';
 import 'ui/askbro/ask_bro_screen.dart';
 import 'ui/askbro/what_can_i_cook_screen.dart';
 import 'ui/cook/cook_mode_screen.dart';
+import 'ui/discover/discover_screen.dart';
 import 'ui/cookbooks/cookbook_detail_screen.dart';
 import 'ui/cookbooks/cookbooks_screen.dart';
 import 'ui/cookbooks/open_cookbook_screen.dart';
@@ -35,6 +36,8 @@ final _rootKey = GlobalKey<NavigatorState>();
 final router = GoRouter(
   navigatorKey: _rootKey,
   routes: [
+    // Discover (from Ask Bro or the home screen): searches only once it opens.
+    GoRoute(path: '/discover', builder: (_, _) => const DiscoverScreen()),
     StatefulShellRoute.indexedStack(
       builder: (_, _, shell) => HomeShell(shell: shell),
       branches: [
