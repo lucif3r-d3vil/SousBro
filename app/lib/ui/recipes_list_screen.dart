@@ -9,6 +9,7 @@ import '../data/diet_mark.dart';
 import '../data/recipe.dart';
 import '../grocery/ingredient_emoji.dart';
 import '../import/import_panel.dart';
+import '../discover/discover_providers.dart';
 import '../nutrition/nutrition_providers.dart';
 import '../providers.dart';
 import 'cookbooks/cookbook_widgets.dart';
@@ -153,6 +154,13 @@ class _RecipesListScreenState extends ConsumerState<RecipesListScreen> {
             : AppBar(
                 title: HomeLockup(dark: isDark),
                 actions: [
+                  if (ref.watch(showDiscoverProvider))
+                    IconButton(
+                      key: const Key('home-discover'),
+                      tooltip: 'Discover',
+                      icon: const Icon(Icons.explore_outlined),
+                      onPressed: () => context.push('/discover'),
+                    ),
                   const ImportsButton(),
                   IconButton(
                     tooltip: 'Settings',

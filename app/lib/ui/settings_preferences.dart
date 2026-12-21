@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../askbro/ask_query.dart';
+import '../discover/discover_providers.dart';
+import '../discover/taste_profile.dart';
 import '../providers.dart';
 import 'askbro/bro_widgets.dart';
 
@@ -16,11 +18,13 @@ class PreferencesScreen extends ConsumerStatefulWidget {
 class _PreferencesScreenState extends ConsumerState<PreferencesScreen> {
   late AskDiet? _diet = ref.read(askBroPrefsProvider).diet;
   late List<String> _avoid = ref.read(askBroPrefsProvider).avoid;
+  late Set<String> _languages = ref.read(discoverSettingsProvider).languages;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final prefs = ref.read(askBroPrefsProvider);
+    final showDiscover = ref.watch(showDiscoverProvider);
     return Scaffold(
       appBar: AppBar(title: const Text('Preferences')),
       body: ListView(
@@ -76,6 +80,46 @@ class _PreferencesScreenState extends ConsumerState<PreferencesScreen> {
               prefs.setAvoid(v);
             },
           ),
+          const Divider(height: 40),
+          SwitchListTile(
+            key: const Key('pref-discover'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Show Discover'),
+            subtitle: const Text(
+              'Recipe videos picked from what you save, in Ask Bro. Searches YouTube with a few short terms, '
+              'only when you open it. Turning it off deletes its results.',
+            ),
+            value: showDiscover,
+            onChanged: (on) => ref.read(showDiscoverProvider.notifier).set(on),
+          ),
+          if (showDiscover) ...[
+            const SizedBox(height: 8),
+            Text('Discover languages', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              'Hindi and Marathi videos are searched when you save recipes in that language.',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final MapEntry(key: code, value: name) in discoverLanguages.entries)
+                  FilterChip(
+                    key: ValueKey('pref-discover-lang-$code'),
+                    label: Text(name),
+                    selected: _languages.contains(code),
+                    onSelected: (on) {
+                      final next = {..._languages};
+                      on ? next.add(code) : next.remove(code);
+                      if (next.isEmpty) return; // at least one
+                      setState(() => _languages = next);
+                      ref.read(discoverSettingsProvider).setLanguages(next);
+                    },
+                  ),
+              ],
+            ),
+          ],
         ],
       ),
     );

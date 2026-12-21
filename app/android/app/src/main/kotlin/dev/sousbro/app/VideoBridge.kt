@@ -29,6 +29,9 @@ class VideoBridge private constructor(private val appContext: Context) : MethodC
             "isReady" -> result.success(ready)
             "ensureReady" -> work(result) { ensureReady(); YoutubeDL.version(appContext) }
             "getInfo" -> work(result) { getInfo(call.arg("url"), call.arg("processId")) }
+            "search" -> work(result) {
+                search(call.arg("query"), call.argument<Number>("limit")!!.toInt(), call.arg("processId"))
+            }
             "download" -> work(result) {
                 download(
                     call.arg("url"),
@@ -97,6 +100,24 @@ class VideoBridge private constructor(private val appContext: Context) : MethodC
         val request = baseRequest(url)
             .addOption("--dump-single-json")
             .addOption("--skip-download")
+        return YoutubeDL.getInstance().execute(request, processId, null).out
+    }
+
+    /**
+     * Discover: yt-dlp's YouTube search ("ytsearchN:<query>"), flat, so one results page and no
+     * per-video requests. Metadata only (id, title, channel, duration, description snippet), never
+     * a download. Returns yt-dlp's raw JSON playlist.
+     */
+    private fun search(query: String, limit: Int, processId: String): String {
+        ensureReady()
+        val clean = query.replace(Regex("[\\r\\n]"), " ").trim().take(120)
+        require(clean.isNotEmpty()) { "empty search" }
+        val request = YoutubeDLRequest("ytsearch${limit.coerceIn(1, 20)}:$clean")
+            .addOption("--flat-playlist")
+            .addOption("--dump-single-json")
+            .addOption("--skip-download")
+            .addOption("--no-warnings")
+            .addOption("--socket-timeout", 20)
         return YoutubeDL.getInstance().execute(request, processId, null).out
     }
 
