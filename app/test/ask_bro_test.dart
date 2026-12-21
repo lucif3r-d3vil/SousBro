@@ -33,7 +33,9 @@ Recipe _r(
   cuisine: cuisine,
   tags: tags,
   dietMark: mark,
-  ingredientGroups: [IngredientGroup(items: [for (final l in lines) parseIngredient(l)])],
+  ingredientGroups: [
+    IngredientGroup(items: [for (final l in lines) parseIngredient(l)]),
+  ],
   steps: [for (var i = 0; i < stepCount; i++) RecipeStep(text: 'Step $i')],
   createdAt: DateTime.utc(2026, 1, 1),
   updatedAt: DateTime.utc(2026, 1, 1),
@@ -105,8 +107,24 @@ void main() {
     });
 
     test('Jain: onion, garlic, ginger and roots out, also in Hindi/Marathi; dry ginger fine', () {
-      for (final no in ['onion', 'kanda', 'garlic cloves', 'lasun', 'lehsun', 'adrak', 'aale', 'aloo', 'batata',
-        'potatoes', 'carrot', 'beetroot', 'mooli', 'sweet potato', 'spring onions', 'egg']) {
+      for (final no in [
+        'onion',
+        'kanda',
+        'garlic cloves',
+        'lasun',
+        'lehsun',
+        'adrak',
+        'aale',
+        'aloo',
+        'batata',
+        'potatoes',
+        'carrot',
+        'beetroot',
+        'mooli',
+        'sweet potato',
+        'spring onions',
+        'egg',
+      ]) {
         expect(dietViolation(no, AskDiet.jain), isNotNull, reason: no);
       }
       for (final ok in ['tomato', 'dry ginger powder', 'eggplant', 'paneer', 'cabbage', 'asafoetida']) {
@@ -125,8 +143,15 @@ void main() {
 
   group('avoid list', () {
     test('peanuts catch groundnut, moongphali, shengdana and Devanagari names', () {
-      for (final hit in ['roasted peanuts', 'groundnut oil', 'moongphali', 'shengdana kut', 'मूंगफली',
-        'peanut butter', 'Shengdane']) {
+      for (final hit in [
+        'roasted peanuts',
+        'groundnut oil',
+        'moongphali',
+        'shengdana kut',
+        'मूंगफली',
+        'peanut butter',
+        'Shengdane',
+      ]) {
         expect(avoidHit(hit, ['Peanuts']), 'Peanuts', reason: hit);
       }
       expect(avoidHit('cashews', ['peanuts']), isNull);
@@ -227,7 +252,10 @@ void main() {
       for (final g in list) {
         await db.setGroceryChecked(g.id, true);
       }
-      final ticked = [for (final g in await db.watchGrocery().first) if (g.checked) g.name];
+      final ticked = [
+        for (final g in await db.watchGrocery().first)
+          if (g.checked) g.name,
+      ];
       final again = rankByCoverage(recipes, ['paneer', 'tomato', ...ticked]).firstWhere((m) => m.recipe.id == 'mp');
       expect(again.coverage, 1.0);
       expect(again.missing, isEmpty);
@@ -236,20 +264,17 @@ void main() {
 
   group('AI ideas', () {
     test('valid ideas pass; extras beyond 3, diet breaks, avoid hits and health claims are dropped', () {
-      final out = validateIdeas(
-        {
-          'ideas': [
-            {'title': 'Paneer bhurji', 'line': 'Scrambled paneer.', 'why': 'Quick and spicy'},
-            {'title': 'Chicken 65', 'line': 'Fried chicken.', 'why': 'Spicy'},
-            {'title': 'Peanut chaat', 'line': 'Tangy.', 'why': 'Snack'},
-            {'title': 'Detox soup', 'line': 'A healthy bowl.', 'why': 'Boosts immunity'},
-            {'title': 'Masala corn', 'line': 'Buttery corn.', 'why': 'Snack'},
-            {'title': 'Veg pulao', 'line': 'Rice.', 'why': 'Easy'},
-            {'title': 'Tomato rice', 'line': 'Rice.', 'why': 'Easy'},
-          ],
-        },
-        const AskQuery(diet: AskDiet.veg, avoid: ['peanuts']),
-      );
+      final out = validateIdeas({
+        'ideas': [
+          {'title': 'Paneer bhurji', 'line': 'Scrambled paneer.', 'why': 'Quick and spicy'},
+          {'title': 'Chicken 65', 'line': 'Fried chicken.', 'why': 'Spicy'},
+          {'title': 'Peanut chaat', 'line': 'Tangy.', 'why': 'Snack'},
+          {'title': 'Detox soup', 'line': 'A healthy bowl.', 'why': 'Boosts immunity'},
+          {'title': 'Masala corn', 'line': 'Buttery corn.', 'why': 'Snack'},
+          {'title': 'Veg pulao', 'line': 'Rice.', 'why': 'Easy'},
+          {'title': 'Tomato rice', 'line': 'Rice.', 'why': 'Easy'},
+        ],
+      }, const AskQuery(diet: AskDiet.veg, avoid: ['peanuts']));
       expect(out.ideas.map((i) => i.title), ['Paneer bhurji', 'Masala corn', 'Veg pulao']);
       expect(out.dropped, hasLength(3));
     });
@@ -262,10 +287,12 @@ void main() {
     });
 
     test('the answers go in as delimited data; skipped questions are left out', () async {
-      final llm = _FakeLlm([
-        '{"ideas": [{"title": "Poha", "line": "Flattened rice.", "why": "Light breakfast"}]}',
-      ]);
-      final ideas = await askIdeas(llm, const AskQuery(meal: Meal.breakfast, avoid: ['peanuts']), exclude: {'Upma'});
+      final llm = _FakeLlm(['{"ideas": [{"title": "Poha", "line": "Flattened rice.", "why": "Light breakfast"}]}']);
+      final ideas = await askIdeas(
+        llm,
+        const AskQuery(meal: Meal.breakfast, avoid: ['peanuts']),
+        exclude: {'Upma'},
+      );
       expect(ideas.single.title, 'Poha');
       final user = llm.calls.single.last['content']!;
       expect(user, startsWith('<<<SOUSBRO_ASK_JSON_START>>>'));
@@ -285,10 +312,11 @@ void main() {
 
     test('strict JSON becomes an ai_generated recipe: parsed quantities, no source, no AI nutrition', () async {
       final llm = _FakeLlm([
-        _recipeJson(
-          ['250 g paneer, cubed', '2 bunches palak', '1 tsp salt'],
-          description: 'Creamy and mild. Great for weight loss and immunity!',
-        ),
+        _recipeJson([
+          '250 g paneer, cubed',
+          '2 bunches palak',
+          '1 tsp salt',
+        ], description: 'Creamy and mild. Great for weight loss and immunity!'),
       ]);
       final out = await writeBroRecipe(llm, const AskQuery(people: 3, diet: AskDiet.veg), idea);
       final r = out.recipe;

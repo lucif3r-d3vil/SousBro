@@ -188,7 +188,7 @@ class CoverageList extends ConsumerWidget {
                         onPressed: () async {
                           final n = await addMissingToGroceries(ref, m.missing);
                           if (!context.mounted) return;
-                          final router = GoRouter.of(context);
+                          final router = GoRouter.maybeOf(context);
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
                               content: Text(
@@ -196,7 +196,9 @@ class CoverageList extends ConsumerWidget {
                                     ? 'Already on your grocery list'
                                     : 'Added $n item${n == 1 ? '' : 's'} to your grocery list',
                               ),
-                              action: SnackBarAction(label: 'List', onPressed: () => router.go('/groceries')),
+                              action: router == null
+                                  ? null
+                                  : SnackBarAction(label: 'List', onPressed: () => router.go('/groceries')),
                             ),
                           );
                         },
@@ -302,11 +304,11 @@ class _BroIdeasState extends ConsumerState<BroIdeas> {
   Future<void> _save(BroIdea idea) async {
     final r = await _ensure(idea);
     if (r == null || !mounted) return;
-    final router = GoRouter.of(context);
+    final router = GoRouter.maybeOf(context);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('Saved "${r.title}" to your recipes'),
-        action: SnackBarAction(label: 'View', onPressed: () => router.push('/recipe/${r.id}')),
+        action: router == null ? null : SnackBarAction(label: 'View', onPressed: () => router.push('/recipe/${r.id}')),
       ),
     );
   }

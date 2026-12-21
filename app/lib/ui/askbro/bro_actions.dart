@@ -41,11 +41,11 @@ Future<void> addToPlan(BuildContext context, WidgetRef ref, Recipe r, {Meal? mea
   if (t == null || !context.mounted) return;
   await ref.read(databaseProvider).addPlanEntry(day: dayKey(t.day), slot: t.slot, recipeId: r.id, servings: t.servings);
   if (!context.mounted) return;
-  final router = GoRouter.of(context);
+  final router = GoRouter.maybeOf(context);
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
       content: Text('Added to ${t.slot.label.toLowerCase()} on ${dayLabel(t.day)}'),
-      action: SnackBarAction(label: 'Plan', onPressed: () => router.go('/plan')),
+      action: router == null ? null : SnackBarAction(label: 'Plan', onPressed: () => router.go('/plan')),
     ),
   );
 }
