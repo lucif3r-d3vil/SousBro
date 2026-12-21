@@ -3,9 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../cookbooks/smart.dart';
 import '../../data/recipe.dart';
 import '../../providers.dart';
 import '../askbro/ai_banner.dart';
+import '../cookbooks/cookbook_widgets.dart';
 import '../recipe_image.dart';
 import 'recipe_draft.dart';
 
@@ -20,6 +22,7 @@ class RecipeEditorScreen extends ConsumerStatefulWidget {
     this.onDiscard,
     this.markReviewed = true,
     this.warnings = const [],
+    this.openSaveTo = false,
   });
 
   final Recipe recipe;
@@ -38,6 +41,9 @@ class RecipeEditorScreen extends ConsumerStatefulWidget {
   /// Diet or avoid-list breaks to show on an AI-created recipe.
   final List<String> warnings;
 
+  /// Open the "Save to…" cookbook picker right away (the share notification's action).
+  final bool openSaveTo;
+
   @override
   ConsumerState<RecipeEditorScreen> createState() => _RecipeEditorScreenState();
 }
@@ -50,6 +56,48 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
   final _tagController = TextEditingController();
   bool _dirty = false;
   bool _saving = false;
+
+  /// The cookbooks it goes in. A new recipe's are written on Save; a saved recipe's (the share
+  /// flow, editing) right when picked, so they stick even if the edit is discarded.
+  Set<String> _cookbooks = {};
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.isNew) {
+      ref.read(databaseProvider).cookbookIdsFor(widget.recipe.id).then((ids) {
+        if (mounted) setState(() => _cookbooks = ids);
+        if (widget.openSaveTo && mounted) _pickCookbooks();
+      });
+    } else if (widget.openSaveTo) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _pickCookbooks());
+    }
+  }
+
+  Future<void> _pickCookbooks() async {
+    final picked = await showCookbookPicker(context, selected: _cookbooks);
+    if (picked == null || !mounted) return;
+    setState(() => _cookbooks = picked);
+    if (!widget.isNew) await ref.read(databaseProvider).setRecipeCookbooks(widget.recipe.id, picked);
+  }
+
+  Widget _cookbooksRow(ThemeData theme) {
+    final n = _cookbooks.length;
+    final summary = n == 0
+        ? SmartCookbook.recent.label
+        : '${SmartCookbook.recent.label} + ${n == 1 ? '1 cookbook' : '$n cookbooks'}';
+    return Card(
+      margin: EdgeInsets.zero,
+      child: ListTile(
+        key: const Key('editor-save-to'),
+        leading: const Icon(Icons.collections_bookmark_outlined),
+        title: const Text('Save to…'),
+        subtitle: Text(summary),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: _pickCookbooks,
+      ),
+    );
+  }
 
   @override
   void dispose() {
@@ -81,7 +129,9 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
     final draft = _draft.toRecipe(DateTime.now().toUtc());
     final saved = widget.markReviewed ? draft : draft.copyWith(editedAt: null);
     try {
-      await ref.read(databaseProvider).saveRecipe(saved);
+      final db = ref.read(databaseProvider);
+      await db.saveRecipe(saved);
+      if (widget.isNew && _cookbooks.isNotEmpty) await db.setRecipeCookbooks(saved.id, _cookbooks);
     } on Object catch (e) {
       if (!mounted) return;
       setState(() => _saving = false);
@@ -169,6 +219,8 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
               const SizedBox(height: 16),
             ],
             _imageSection(theme),
+            const SizedBox(height: 16),
+            _cookbooksRow(theme),
             const SizedBox(height: 16),
             TextFormField(
               key: const Key('editor-title'),

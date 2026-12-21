@@ -4,12 +4,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 
+import '../cookbooks/sort_filter.dart';
 import '../data/diet_mark.dart';
 import '../data/recipe.dart';
 import '../grocery/ingredient_emoji.dart';
 import '../import/import_panel.dart';
 import '../nutrition/nutrition_providers.dart';
 import '../providers.dart';
+import 'cookbooks/cookbook_widgets.dart';
+import 'cookbooks/cookbooks_strip.dart';
+import 'cookbooks/recipe_filter_bar.dart';
 import 'imports_screen.dart';
 import '../theme/brand.dart';
 import 'format.dart';
@@ -66,60 +70,153 @@ class RecipesListScreen extends ConsumerStatefulWidget {
 
 class _RecipesListScreenState extends ConsumerState<RecipesListScreen> {
   String _query = '';
+  RecipeFilter _filter = const RecipeFilter();
+
+  /// Long-press selection (multi-select), by recipe id.
+  final _selected = <String>{};
+
+  void _toggle(String id) => setState(() => _selected.contains(id) ? _selected.remove(id) : _selected.add(id));
+
+  Future<void> _addSelectedToCookbooks() async {
+    final picked = await showCookbookPicker(
+      context,
+      selected: const {},
+      title: 'Add ${_selected.length == 1 ? '1 recipe' : '${_selected.length} recipes'} to…',
+      action: 'Add',
+      showRecent: false,
+    );
+    if (picked == null || picked.isEmpty || !mounted) return;
+    await ref.read(databaseProvider).addToCookbooks(_selected, picked);
+    if (!mounted) return;
+    final n = _selected.length;
+    setState(_selected.clear);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Added ${n == 1 ? '1 recipe' : '$n recipes'} to ${picked.length == 1 ? '1 cookbook' : '${picked.length} cookbooks'}.',
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final recipes = ref.watch(recipesProvider(_query));
-    return Scaffold(
-      appBar: AppBar(
-        title: HomeLockup(dark: isDark),
-        actions: [
-          const ImportsButton(),
-          IconButton(
-            tooltip: 'Settings',
-            icon: const Icon(Icons.settings_outlined),
-            onPressed: () => context.push('/settings'),
-          ),
-        ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(64),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: SearchBar(
-              hintText: 'Search recipes or ingredients',
-              leading: const Icon(Icons.search),
-              elevation: const WidgetStatePropertyAll(0),
-              onChanged: (q) => setState(() => _query = q.trim()),
-            ),
-          ),
+    final selecting = _selected.isNotEmpty;
+    final search = PreferredSize(
+      preferredSize: const Size.fromHeight(64),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: SearchBar(
+          hintText: 'Search recipes or ingredients',
+          leading: const Icon(Icons.search),
+          elevation: const WidgetStatePropertyAll(0),
+          onChanged: (q) => setState(() => _query = q.trim()),
         ),
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => showPasteLinkSheet(context),
-        icon: const Icon(Icons.add_link),
-        label: const Text('Paste link'),
-      ),
-      body: recipes.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text("Couldn't load recipes: $e")),
-        data: (list) {
-          if (list.isEmpty) return _query.isEmpty ? const _EmptyState() : _NoMatches(query: _query);
-          return ListView.separated(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-            itemCount: list.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 12),
-            itemBuilder: (context, i) => _RecipeCard(recipe: list[i]),
-          );
-        },
+    );
+    return PopScope(
+      canPop: !selecting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) setState(_selected.clear);
+      },
+      child: Scaffold(
+        appBar: selecting
+            ? AppBar(
+                leading: IconButton(
+                  tooltip: 'Cancel selection',
+                  icon: const Icon(Icons.close),
+                  onPressed: () => setState(_selected.clear),
+                ),
+                title: Text('${_selected.length} selected'),
+                actions: [
+                  IconButton(
+                    tooltip: 'Select all',
+                    icon: const Icon(Icons.select_all),
+                    onPressed: () => setState(() {
+                      final all = recipes.value ?? const <RecipeSummary>[];
+                      _selected.addAll([
+                        for (final r in all)
+                          if (_filter.matches(r)) r.id,
+                      ]);
+                    }),
+                  ),
+                  IconButton(
+                    tooltip: 'Add to cookbook',
+                    icon: const Icon(Icons.library_add_outlined),
+                    onPressed: _addSelectedToCookbooks,
+                  ),
+                ],
+                bottom: search,
+              )
+            : AppBar(
+                title: HomeLockup(dark: isDark),
+                actions: [
+                  const ImportsButton(),
+                  IconButton(
+                    tooltip: 'Settings',
+                    icon: const Icon(Icons.settings_outlined),
+                    onPressed: () => context.push('/settings'),
+                  ),
+                ],
+                bottom: search,
+              ),
+        floatingActionButton: selecting
+            ? null
+            : FloatingActionButton.extended(
+                onPressed: () => showPasteLinkSheet(context),
+                icon: const Icon(Icons.add_link),
+                label: const Text('Paste link'),
+              ),
+        body: recipes.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (e, _) => Center(child: Text("Couldn't load recipes: $e")),
+          data: (all) {
+            if (all.isEmpty) return _query.isEmpty ? const _EmptyState() : _NoMatches(query: _query);
+            final list = sortAndFilter(all, filter: _filter);
+            final header = <Widget>[
+              if (_query.isEmpty && !selecting) const CookbooksStrip(),
+              RecipeFilterBar(recipes: all, filter: _filter, onChanged: (f) => setState(() => _filter = f)),
+              if (list.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Text('No recipes match these filters.', textAlign: TextAlign.center),
+                ),
+            ];
+            return ListView.builder(
+              padding: const EdgeInsets.only(bottom: 96),
+              itemCount: header.length + list.length,
+              itemBuilder: (context, i) {
+                if (i < header.length) return header[i];
+                final r = list[i - header.length];
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+                  child: RecipeCard(
+                    recipe: r,
+                    selected: _selected.contains(r.id),
+                    onTap: selecting ? () => _toggle(r.id) : null,
+                    onLongPress: () => _toggle(r.id),
+                  ),
+                );
+              },
+            );
+          },
+        ),
       ),
     );
   }
 }
 
-class _RecipeCard extends StatelessWidget {
-  const _RecipeCard({required this.recipe});
+/// A recipe in a list (home, cookbooks). With [onLongPress] it can be selected.
+class RecipeCard extends StatelessWidget {
+  const RecipeCard({super.key, required this.recipe, this.selected = false, this.onTap, this.onLongPress});
   final RecipeSummary recipe;
+  final bool selected;
+
+  /// Defaults to opening the recipe.
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -127,20 +224,51 @@ class _RecipeCard extends StatelessWidget {
     final source = sourceLabel(recipe.sourcePlatform, recipe.sourceUrl);
     final mark = DietMark.fromKey(recipe.dietMark) ?? inferDietMarkFromNames(recipe.ingredientNames);
     return Card(
+      color: selected ? theme.colorScheme.secondaryContainer : null,
+      shape: selected
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(color: theme.colorScheme.primary, width: 2),
+            )
+          : null,
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => context.push('/recipe/${recipe.id}'),
+        onTap: onTap ?? () => context.push('/recipe/${recipe.id}'),
+        onLongPress: onLongPress,
         child: Row(
           children: [
             SizedBox(
               width: 104,
               height: 104,
-              child: Hero(
-                tag: 'recipe-image-${recipe.id}',
-                child: RecipeImage(
-                  url: recipe.imageUrl,
-                  imagePath: recipe.imagePath,
-                  emoji: mainEmoji(recipe.title, recipe.ingredientNames),
-                ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Hero(
+                    tag: 'recipe-image-${recipe.id}',
+                    child: RecipeImage(
+                      url: recipe.imageUrl,
+                      imagePath: recipe.imagePath,
+                      emoji: mainEmoji(recipe.title, recipe.ingredientNames),
+                    ),
+                  ),
+                  if (selected)
+                    ColoredBox(
+                      color: theme.colorScheme.primary.withValues(alpha: 0.45),
+                      child: Icon(Icons.check_circle, color: theme.colorScheme.onPrimary, size: 36),
+                    )
+                  else if (recipe.favourite)
+                    const Positioned(
+                      right: 6,
+                      top: 6,
+                      child: Icon(
+                        Icons.favorite,
+                        size: 18,
+                        color: Colors.white,
+                        semanticLabel: 'Favourite',
+                        shadows: [Shadow(blurRadius: 4, color: Colors.black54)],
+                      ),
+                    ),
+                ],
               ),
             ),
             Expanded(

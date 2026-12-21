@@ -27,6 +27,7 @@ import 'diet_mark_badge.dart';
 import 'ingredient_icon.dart';
 import 'nutrition_ui.dart';
 import 'recipe_chips.dart';
+import 'cookbooks/cookbook_widgets.dart';
 import 'recipe_image.dart';
 
 class RecipeDetailScreen extends ConsumerWidget {
@@ -52,7 +53,7 @@ class RecipeDetailScreen extends ConsumerWidget {
   }
 }
 
-enum _Action { plan, translate, duplicate, delete }
+enum _Action { cookbooks, plan, translate, duplicate, delete }
 
 class _RecipeView extends ConsumerStatefulWidget {
   const _RecipeView({required this.recipe});
@@ -155,6 +156,24 @@ class _RecipeViewState extends ConsumerState<_RecipeView> {
     );
   }
 
+  /// The heart, shown at once; the stored recipe follows.
+  bool? _favourite;
+
+  Future<void> _toggleFavourite() async {
+    final on = !(_favourite ?? recipe.favourite);
+    setState(() => _favourite = on);
+    await ref.read(databaseProvider).setFavourite(recipe.id, on);
+  }
+
+  Future<void> _addToCookbooks(BuildContext context, WidgetRef ref) async {
+    final db = ref.read(databaseProvider);
+    final current = await db.cookbookIdsFor(recipe.id);
+    if (!context.mounted) return;
+    final picked = await showCookbookPicker(context, selected: current, title: 'Add to cookbook', showRecent: false);
+    if (picked == null) return;
+    await db.setRecipeCookbooks(recipe.id, picked);
+  }
+
   Future<void> _duplicate(BuildContext context, WidgetRef ref) async {
     final copy = await duplicateRecipe(ref.read(databaseProvider), ref.read(imageStoreProvider), recipe);
     if (!context.mounted) return;
@@ -222,18 +241,26 @@ class _RecipeViewState extends ConsumerState<_RecipeView> {
               foregroundColor: Colors.white,
               actions: [
                 IconButton(
+                  key: const Key('recipe-favourite'),
+                  icon: Icon((_favourite ?? recipe.favourite) ? Icons.favorite : Icons.favorite_border),
+                  tooltip: (_favourite ?? recipe.favourite) ? 'Remove from Favourites' : 'Add to Favourites',
+                  onPressed: _toggleFavourite,
+                ),
+                IconButton(
                   icon: const Icon(Icons.edit_outlined),
                   tooltip: 'Edit',
                   onPressed: () => context.push('/recipe/${r.id}/edit'),
                 ),
                 PopupMenuButton<_Action>(
                   onSelected: (a) => switch (a) {
+                    _Action.cookbooks => _addToCookbooks(context, ref),
                     _Action.plan => _addToPlan(context, ref),
                     _Action.translate => _translate(),
                     _Action.duplicate => _duplicate(context, ref),
                     _Action.delete => _delete(context, ref),
                   },
                   itemBuilder: (_) => const [
+                    PopupMenuItem(value: _Action.cookbooks, child: Text('Add to cookbook')),
                     PopupMenuItem(value: _Action.plan, child: Text('Add to plan')),
                     PopupMenuItem(value: _Action.translate, child: Text('Translate')),
                     PopupMenuItem(value: _Action.duplicate, child: Text('Duplicate')),
