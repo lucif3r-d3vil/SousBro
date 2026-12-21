@@ -2,8 +2,9 @@
 /// recipes' local photos. It never holds API keys or other secrets: settings come from an
 /// allowlist of non-secret shared_preferences keys, and secure storage is never read.
 ///
-/// Layout (format 3; format 2 had no nutrition_matches.json, format 1 also no diet_mark, intro
-/// or emoji_overrides.json):
+/// Layout (format 4; format 3 had no AI-created recipes (extraction_method "ai_generated") or
+/// Preferences settings, format 2 also no nutrition_matches.json, format 1 also no diet_mark,
+/// intro or emoji_overrides.json):
 ///   manifest.json        {format, format_version, app_version, schema_version, created_at, counts}
 ///   recipes.json         [Recipe JSON + extraction_method, edited_at, image_path, diet_mark, intro], tombstones too
 ///   translations.json    [{recipe_id, translation}]            (schema >= 3)
@@ -28,7 +29,7 @@ import '../data/recipe.dart';
 import '../data/translation.dart';
 
 const backupFormat = 'sousbro-backup';
-const backupFormatVersion = 3;
+const backupFormatVersion = 4;
 const backupExtension = '.sousbro';
 
 /// Caps that keep a hostile or broken file from filling memory or storage.
@@ -84,6 +85,8 @@ const _settingKinds = <String, _Kind>{
   'show_nutrition': _Kind.bool,
   'show_kcal_on_cards': _Kind.bool,
   'nutrition_ai_match': _Kind.bool,
+  'pref_diet': _Kind.string,
+  'pref_avoid': _Kind.stringList,
 };
 
 /// The allowlisted keys (for tests and the restore that clears them).
@@ -406,8 +409,24 @@ class OpenedBackup {
 
 /// Upgrades the JSON files of a backup written at [fromSchema] to the current shape. Each step
 /// only adds what that schema version added, so data is never dropped.
-Map<String, Object?> migrateBackupFiles(Map<String, Object?> files, int fromSchema) {
+Map<String, Object?> migrateBackupFiles(
+  Map<String, Object?> files,
+  int fromSchema, {
+  int fromFormat = backupFormatVersion,
+}) {
   final out = Map<String, Object?>.of(files);
+  // Format 3 -> 4: "ai_generated" recipes and the Preferences settings (pref_diet, pref_avoid).
+  // Nothing to add: absent settings mean the defaults. Older formats never held AI-created
+  // recipes, so a recipe there that claims to be one is treated as manual (it has no source).
+  if (fromFormat < 4 && out['recipes.json'] is List) {
+    out['recipes.json'] = [
+      for (final r in out['recipes.json']! as List)
+        if (r is Map<String, dynamic> && r['extraction_method'] == 'ai_generated')
+          <String, dynamic>{...r, 'extraction_method': null}
+        else
+          r,
+    ];
+  }
   // v1 -> v2: recipes gained edited_at and image_path (absent means null).
   // v2 -> v3: translations.
   if (fromSchema < 3) out['translations.json'] = const [];
@@ -499,7 +518,7 @@ Future<OpenedBackup> openBackup(File file, {required int currentSchema}) async {
   );
   if (archive.findFile('recipes.json') == null) throw const BackupException(damagedMessage);
 
-  final files = migrateBackupFiles({for (final n in _dataFiles) n: readJson(n)}, schema);
+  final files = migrateBackupFiles({for (final n in _dataFiles) n: readJson(n)}, schema, fromFormat: formatVersion);
   List<Map<String, dynamic>> list(String name) => [for (final e in files[name]! as List) e as Map<String, dynamic>];
 
   final recipes = [for (final j in list('recipes.json')) recipeFromBackupJson(j)];

@@ -58,7 +58,7 @@ class Recipe {
   final String? sourcePlatform;
   final String? language;
   final String? notes;
-  final String? extractionMethod; // schema | llm | video | null (manual)
+  final String? extractionMethod; // schema | llm | video | ai_generated (Ask Bro) | null (manual)
   final DateTime createdAt;
   final DateTime updatedAt;
   final DateTime? deletedAt;
@@ -78,8 +78,13 @@ class Recipe {
   final RecipeIntro? intro;
 
   /// llm / video imports are best-effort: the app asks the user to check them until they've
-  /// reviewed (saved from the editor) once.
-  bool get needsCheck => editedAt == null && (extractionMethod == 'llm' || extractionMethod == 'video');
+  /// reviewed (saved from the editor) once. An AI-created recipe ([isAiGenerated]) keeps its
+  /// "not tested" banner until the user edits and saves it after it was first saved.
+  bool get needsCheck =>
+      editedAt == null && (extractionMethod == 'llm' || extractionMethod == 'video' || isAiGenerated);
+
+  /// Written by Ask Bro, not imported: the one kind of recipe with no `source_url`.
+  bool get isAiGenerated => extractionMethod == 'ai_generated';
 
   Recipe copyWith({
     String? id,

@@ -45,6 +45,12 @@ class GroceryScreen extends ConsumerWidget {
         title: const Text('Groceries'),
         actions: [
           IconButton(
+            key: const Key('what-can-i-cook'),
+            tooltip: 'What can I cook?',
+            icon: const Icon(Icons.soup_kitchen_outlined),
+            onPressed: () => context.go('/ask/cook'),
+          ),
+          IconButton(
             tooltip: 'Share list',
             icon: const Icon(Icons.share_outlined),
             onPressed: list.isEmpty ? null : () => share.shareText(shareText(list), subject: 'Grocery list'),

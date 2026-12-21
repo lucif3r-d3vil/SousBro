@@ -5,13 +5,22 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../data/recipe.dart';
 import '../../providers.dart';
+import '../askbro/ai_banner.dart';
 import '../recipe_image.dart';
 import 'recipe_draft.dart';
 
 /// One editor for both flows: reviewing a fresh import ([isNew]: not in the DB yet) and editing
 /// a saved recipe. Nothing is written until Save; Discard writes nothing.
 class RecipeEditorScreen extends ConsumerStatefulWidget {
-  const RecipeEditorScreen({super.key, required this.recipe, required this.isNew, this.onSaved, this.onDiscard});
+  const RecipeEditorScreen({
+    super.key,
+    required this.recipe,
+    required this.isNew,
+    this.onSaved,
+    this.onDiscard,
+    this.markReviewed = true,
+    this.warnings = const [],
+  });
 
   final Recipe recipe;
   final bool isNew;
@@ -21,6 +30,13 @@ class RecipeEditorScreen extends ConsumerStatefulWidget {
 
   /// Called when the user discards. Defaults to popping the screen.
   final void Function(BuildContext context)? onDiscard;
+
+  /// False for Ask Bro's first save: an AI-created recipe stays "not tested" until the user
+  /// edits and saves it later.
+  final bool markReviewed;
+
+  /// Diet or avoid-list breaks to show on an AI-created recipe.
+  final List<String> warnings;
 
   @override
   ConsumerState<RecipeEditorScreen> createState() => _RecipeEditorScreenState();
@@ -62,7 +78,8 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
     }
     setState(() => _saving = true);
     final images = ref.read(imageStoreProvider);
-    final saved = _draft.toRecipe(DateTime.now().toUtc());
+    final draft = _draft.toRecipe(DateTime.now().toUtc());
+    final saved = widget.markReviewed ? draft : draft.copyWith(editedAt: null);
     try {
       await ref.read(databaseProvider).saveRecipe(saved);
     } on Object catch (e) {
@@ -120,7 +137,9 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
       child: Scaffold(
         appBar: AppBar(
           leading: IconButton(icon: const Icon(Icons.close), tooltip: 'Discard', onPressed: _saving ? null : _discard),
-          title: Text(widget.isNew ? 'Review import' : 'Edit recipe'),
+          title: Text(
+            widget.isNew ? (widget.recipe.isAiGenerated ? 'Review Bro\'s recipe' : 'Review import') : 'Edit recipe',
+          ),
         ),
         bottomNavigationBar: SafeArea(
           child: Padding(
@@ -145,7 +164,10 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
         body: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
           children: [
-            if (widget.recipe.needsCheck) ...[const _AiCheckBanner(), const SizedBox(height: 16)],
+            if (widget.recipe.needsCheck) ...[
+              if (widget.recipe.isAiGenerated) AiCreatedBanner(warnings: widget.warnings) else const _AiCheckBanner(),
+              const SizedBox(height: 16),
+            ],
             _imageSection(theme),
             const SizedBox(height: 16),
             TextFormField(

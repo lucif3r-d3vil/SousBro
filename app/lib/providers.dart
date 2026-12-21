@@ -4,6 +4,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'askbro/ask_prefs.dart';
+import 'askbro/bro_ai.dart';
 import 'backup/auto_backup.dart';
 import 'backup/backup_service.dart';
 import 'backup/files_bridge.dart';
@@ -104,6 +106,14 @@ final recipeIntroWriterProvider = Provider<RecipeIntroWriter>(
   (ref) =>
       RecipeIntroWriter(loadChain: () => loadAiChain(ref.read(aiSettingsStoreProvider), ref.read(apiKeyStoreProvider))),
 );
+
+/// Ask Bro's AI steps (ideas, then a recipe on tap), on the same chain and cost rules.
+final broAiProvider = Provider<BroAi>(
+  (ref) => BroAi(loadChain: () => loadAiChain(ref.read(aiSettingsStoreProvider), ref.read(apiKeyStoreProvider))),
+);
+
+/// Settings > Preferences: Ask Bro's default diet and avoid list.
+final askBroPrefsProvider = Provider<AskBroPrefs>((ref) => AskBroPrefs(ref.watch(sharedPrefsProvider)));
 
 /// The user's ingredient emojis (long-press), by normalized name.
 final emojiOverridesProvider = StreamProvider<Map<String, String>>(

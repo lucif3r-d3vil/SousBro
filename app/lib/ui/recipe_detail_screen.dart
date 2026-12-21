@@ -18,6 +18,7 @@ import '../plan/plan_providers.dart';
 import '../nutrition/nutrition_providers.dart';
 import '../providers.dart';
 import '../theme/brand.dart';
+import 'askbro/ai_banner.dart';
 import 'cook/scale_controls.dart';
 import 'cook/timer_bar.dart';
 import 'format.dart';
@@ -279,7 +280,10 @@ class _RecipeViewState extends ConsumerState<_RecipeView> {
             padding: const EdgeInsets.fromLTRB(20, 20, 20, 48),
             sliver: SliverList.list(
               children: [
-                if (r.needsCheck) ...[_CheckImportBanner(method: r.extractionMethod!), const SizedBox(height: 16)],
+                if (r.needsCheck) ...[
+                  if (r.isAiGenerated) const AiCreatedBanner() else _CheckImportBanner(method: r.extractionMethod!),
+                  const SizedBox(height: 16),
+                ],
                 if (translations.isNotEmpty) ...[
                   LanguageToggle(
                     original: languageFor(recipe.language)?.name,

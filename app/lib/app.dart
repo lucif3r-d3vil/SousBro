@@ -7,6 +7,8 @@ import 'package:go_router/go_router.dart';
 
 import 'theme/app_theme.dart';
 import 'theme/brand.dart';
+import 'ui/askbro/ask_bro_screen.dart';
+import 'ui/askbro/what_can_i_cook_screen.dart';
 import 'ui/cook/cook_mode_screen.dart';
 import 'ui/grocery/grocery_screen.dart';
 import 'ui/home_shell.dart';
@@ -17,6 +19,7 @@ import 'ui/recipe_detail_screen.dart';
 import 'ui/recipes_list_screen.dart';
 import 'ui/imports_screen.dart';
 import 'ui/settings_backup.dart';
+import 'ui/settings_preferences.dart';
 import 'ui/settings_screen.dart';
 import 'ui/settings_updates.dart';
 import 'update/releases.dart';
@@ -74,6 +77,11 @@ final router = GoRouter(
                     GoRoute(parentNavigatorKey: _rootKey, path: 'backup', builder: (_, _) => const BackupScreen()),
                     GoRoute(
                       parentNavigatorKey: _rootKey,
+                      path: 'preferences',
+                      builder: (_, _) => const PreferencesScreen(),
+                    ),
+                    GoRoute(
+                      parentNavigatorKey: _rootKey,
                       path: 'updates',
                       builder: (_, state) => UpdatesScreen(release: state.extra as Release?),
                     ),
@@ -88,6 +96,15 @@ final router = GoRouter(
         ),
         StatefulShellBranch(
           routes: [GoRoute(path: '/groceries', builder: (_, _) => const GroceryScreen())],
+        ),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: '/ask',
+              builder: (_, _) => const AskBroScreen(),
+              routes: [GoRoute(path: 'cook', builder: (_, _) => const WhatCanICookScreen())],
+            ),
+          ],
         ),
       ],
     ),
